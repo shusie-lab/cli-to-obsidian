@@ -32,7 +32,7 @@ class TestRebuildSession(unittest.TestCase):
         if provider == 'codex':
             rows = [{'type': 'session_meta', 'payload': {
                 'id': self.session, 'timestamp': stamp, 'cwd': '/projects/example'}},
-                {'type': 'turn_context', 'payload': {'model': 'gpt-6.1-sol'}}]
+                {'type': 'turn_context', 'payload': {'model': 'gpt-6.2-sol'}}]
             if not empty:
                 rows += [
                     {'type': 'event_msg', 'timestamp': stamp, 'payload': {'type': 'user_message', 'message': '質問本文'}},
@@ -63,7 +63,7 @@ class TestRebuildSession(unittest.TestCase):
             db.execute('INSERT INTO session_v2 VALUES (?, ?, ?)', (self.session, '/projects/example', 1788224523000))
             messages = [
                 {'text': '質問本文'},
-                {'content': [{'type': 'text', 'text': '回答本文'}], 'model': {'modelID': 'gpt-6.1-sol'},
+                {'content': [{'type': 'text', 'text': '回答本文'}], 'model': {'modelID': 'gpt-6.2-sol'},
                  'tokens': {'input': 100, 'output': 10}, 'cost': 0}]
             for seq, message in enumerate(messages):
                 db.execute('INSERT INTO session_message VALUES (?, ?, ?, ?, ?)',
@@ -151,7 +151,7 @@ class TestRebuildSession(unittest.TestCase):
         module = self.module('codex')
         target, _ = self.run_rebuild('codex', module)
         old = target.read_text(encoding='utf-8')
-        module.USAGE_COST_USD_PER_1M_TOKEN_TYPE['gpt-6.1-sol']['input'] *= 2
+        module.USAGE_COST_USD_PER_1M_TOKEN_TYPE['gpt-6.2-sol']['input'] *= 2
         self.run_rebuild('codex', module)
         new = target.read_text(encoding='utf-8')
         self.assertNotEqual(old, new)
@@ -165,7 +165,7 @@ class TestRebuildSession(unittest.TestCase):
         target, _ = rebuild.rebuild('codex', self.session, transcript=transcript, module=module)
         before = {path: (path.read_bytes(), path.stat().st_mtime_ns)
                   for path in (target, module.state_path(self.session))}
-        module.USAGE_COST_USD_PER_1M_TOKEN_TYPE['gpt-6.1-sol']['input'] *= 2
+        module.USAGE_COST_USD_PER_1M_TOKEN_TYPE['gpt-6.2-sol']['input'] *= 2
         preview = rebuild.rebuild('codex', self.session, transcript=transcript, module=module,
                                   dry_run=True)
         self.assertEqual(preview['target'], str(target))

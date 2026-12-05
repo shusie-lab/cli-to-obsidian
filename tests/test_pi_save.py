@@ -66,7 +66,10 @@ class PiSaveTests(unittest.TestCase):
     def test_aliases_unknown_and_long_context(self):
         usage=self.pi.normalize_pi_usage(self.usage(), 'anthropic/claude-sonnet-5.5')
         self.assertIn('cost_usd',usage)
-        self.assertIn('cost_usd',self.pi.normalize_pi_usage(self.usage(), 'meta/muse-spark-1.3-contributor:free'))
+        self.assertIn('cost_usd',self.pi.normalize_pi_usage(self.usage(), 'anthropic/claude-fable-5.2'))
+        self.assertNotIn('cost_usd',self.pi.normalize_pi_usage(self.usage(), 'meta/muse-spark-1.3-contributor:free'))
+        with self.pi.usage_price_version('4.5.0'):
+            self.assertIn('cost_usd',self.pi.normalize_pi_usage(self.usage(), 'meta/muse-spark-1.3-contributor:free'))
         self.assertIn('cost_usd',self.pi.normalize_pi_usage(self.usage(), 'nvidia/nemotron-3-ultra-550b-a55b:free'))
         self.assertNotIn('cost_usd',self.pi.normalize_pi_usage(self.usage(), 'unknown'))
         large={'input':272001,'output':10}
@@ -134,8 +137,8 @@ class PiSaveTests(unittest.TestCase):
                    self.entry('before', 'assistant', '', usage={'input': 1}),
                    self.entry('a1', 'assistant', '最初の回答', usage={'input': 10}),
                    self.entry('tool_a', 'assistant', '', usage={'input': 2}),
-                   self.entry('b', 'assistant', '別モデルの回答', model='gpt-6.1-sol', usage={'input': 20}),
-                   self.entry('tool_b', 'assistant', '', model='gpt-6.1-sol', usage={'input': 3}),
+                   self.entry('b', 'assistant', '別モデルの回答', model='gpt-6.2-sol', usage={'input': 20}),
+                   self.entry('tool_b', 'assistant', '', model='gpt-6.2-sol', usage={'input': 3}),
                    self.entry('a2', 'assistant', '元モデルの回答', usage={'input': 30}),
                    self.entry('after', 'assistant', '', usage={'input': 4})]
         p['entries'] = entries
@@ -154,7 +157,7 @@ class PiSaveTests(unittest.TestCase):
         entries = [p['entries'][0],
                    self.entry('a', 'assistant', '回答A', usage={'input': 10}),
                    self.entry('tool', 'toolResult', '', model='unknown', usage={'input': 5}),
-                   self.entry('b', 'assistant', '回答B', model='gpt-6.1-sol', usage={'input': 20}),
+                   self.entry('b', 'assistant', '回答B', model='gpt-6.2-sol', usage={'input': 20}),
                    self.entry('u2', 'user', '回答なしの質問'),
                    self.entry('orphan', 'assistant', '', usage={'input': 7}),
                    self.entry('u3', 'user', '次の質問'),

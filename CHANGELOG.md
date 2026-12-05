@@ -5,6 +5,38 @@
 形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) を参考にし、
 バージョン番号は [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [4.7.0] - 2026-12-06
+
+### Added
+
+- Claude Fable 5.2・Gemini 4 Carbonの標準API単価によるUSD参考換算に対応
+
+### Changed
+
+- Claude Fable 5.1・GPT-6.1 Sol・GPT-6 Astra・Gemini 4 Argon・Muse Spark 1.3 Contributorを現行の参考単価表から外し、過去価格版（`4.5.0`以前）の履歴へ移行
+- 残存12モデルの最新単価を再確認し、確認日を2026-12-06へ更新。Nemotron 3 Ultraの出典URLをOpenRouter公式一覧へ統一
+
+## [4.6.7] - 2026-12-01
+
+### Fixed
+
+- 5つの保存スクリプトで、ノート冒頭と複数モデルを使った回答にモデル別のトークン数・参考費用・キャッシュヒット率を共通形式で表示
+- CodexとClaudeの回答では、合計に含まれる子エージェントの利用量に「子エージェント分」と明記
+- Usage未取得時の冒頭表示と、Quota対応スクリプトの残量・未取得時の表記を統一
+- Antigravityで最後の回答本文以降に実行された処理のトークンを同じターンの回答に含め、本文のないターンの利用量はノート上部に表示
+
+## [4.6.6] - 2026-11-28
+
+### Fixed
+
+- Piから `pi-antigravity-thin-client` 経由でAntigravity CLIを起動する際、ラッパーが `AGY_OBSIDIAN_SKIP_SAVE=1` を渡すと、Antigravity側の会話保存をスキップして重複を防ぐ
+
+## [4.6.5] - 2026-11-28
+
+### Fixed
+
+- Antigravityのブラウザ操作用の子セッションが、Obsidianに独立した会話ノートとして保存される問題を修正
+
 ## [4.6.4] - 2026-11-27
 
 ### Fixed

@@ -55,7 +55,7 @@ class CodexTelemetry(unittest.TestCase):
         self.assertEqual(before, {p: p.read_bytes() for p in self.root.iterdir()})
 
     def test_changed_tokens_model_missing_request_and_conflicting_redelivery_are_detected(self):
-        for key, value in (("input_token_count", 101), ("model", "gpt-6.1-sol"), ("response_id", "other")):
+        for key, value in (("input_token_count", 101), ("model", "gpt-6.2-sol"), ("response_id", "other")):
             self.save_events([dict(self.row, **{key: value})])
             code, result = self.run_cli()
             self.assertEqual(code, 1, key)

@@ -1,25 +1,22 @@
 from contextvars import ContextVar
 
-PRICE_VERSION = "4.5.0"
-PRICE_RECORDED_AT = "2026-11-19"
+PRICE_VERSION = "4.7.0"
+PRICE_RECORDED_AT = "2026-12-06"
 PRICE_CHECKED_AT = {
-    "gemini-4-argon": "2026-11-19",
-    "gemini-4-neon": "2026-11-19",
-    "gemini-4-hydrogen": "2026-11-19",
-    "gpt-6.2-astra": "2026-11-18",
-    "gpt-6.2-sol": "2026-11-18",
-    'claude-fable-5-1': "2026-10-28",
-    'deepseek-v4.1-flash': "2026-10-28",
-    'gpt-6-astra': "2026-10-28",
-    'gpt-6.1-sol': "2026-10-28",
-    'gpt-6.1-terra': "2026-10-28",
-    'gpt-6-luna': "2026-10-28",
-    'gemini-3.8-flash': "2026-10-28",
-    'muse-spark-1.3-contributor-free': "2026-10-28",
-    'nemotron-3-ultra-free': "2026-10-28",
-    'claude-opus-5-5': "2026-10-28",
-    'claude-haiku-5-5': "2026-10-28",
-    'claude-sonnet-5-5': "2026-10-28",
+    "gpt-6.2-astra": "2026-12-06",
+    "gpt-6.2-sol": "2026-12-06",
+    "gpt-6.1-terra": "2026-12-06",
+    "gpt-6-luna": "2026-12-06",
+    "claude-fable-5-2": "2026-12-06",
+    "claude-opus-5-5": "2026-12-06",
+    "claude-sonnet-5-5": "2026-12-06",
+    "claude-haiku-5-5": "2026-12-06",
+    "gemini-4-carbon": "2026-12-06",
+    "gemini-4-neon": "2026-12-06",
+    "gemini-4-hydrogen": "2026-12-06",
+    "gemini-3.8-flash": "2026-12-06",
+    "deepseek-v4.1-flash": "2026-12-06",
+    "nemotron-3-ultra-free": "2026-12-06",
 }
 PRICE_SOURCES = {
     "claude": "https://platform.claude.com/docs/en/about-claude/pricing",
@@ -27,11 +24,44 @@ PRICE_SOURCES = {
     "gemini": "https://ai.google.dev/gemini-api/docs/pricing",
     "deepseek": "https://api-docs.deepseek.com/quick_start/pricing/",
     "muse": "https://dev.meta.ai/docs/pricing-rate-limits/",
-    "nemotron": "https://openrouter.ai/nvidia/nemotron-3-ultra-550b-a55b",
+    "nemotron": "https://openrouter.ai/api/v1/models",
 }
 # 現在表から過去へ戻す差分。next_versionは直後の価格版を明示する。
 # changesは変更したtoken単価の旧値。削除モデルは全単価を残し、追加モデルは除外しない。
 PRICE_HISTORY = {
+    "4.5.0": {"recorded_at": "2026-11-19", "next_version": "4.7.0", "changes": {
+        "claude-fable-5-1": {
+            "input": Decimal("10.00"),
+            "cached_input": Decimal("0.25"),
+            "cache_write_input": Decimal("12.50"),
+            "output": Decimal("50.00"),
+            "cache_write_input_1h": Decimal("20.00"),
+        },
+        "gpt-6-astra": {
+            "input": Decimal("10.00"),
+            "cached_input": Decimal("1.00"),
+            "cache_write_input": Decimal("12.50"),
+            "output": Decimal("50.00"),
+        },
+        "gpt-6.1-sol": {
+            "input": Decimal("2.00"),
+            "cached_input": Decimal("0.10"),
+            "cache_write_input": Decimal("2.50"),
+            "output": Decimal("10.00"),
+        },
+        "gemini-4-argon": {
+            "input": Decimal("2.00"),
+            "cached_input": Decimal("0.10"),
+            "cache_write_input": Decimal("0.1875"),
+            "output": Decimal("10.00"),
+        },
+        "muse-spark-1.3-contributor-free": {
+            "input": Decimal("0.10"),
+            "cached_input": Decimal("0.002"),
+            "cache_write_input": Decimal("0.10"),
+            "output": Decimal("0.20"),
+        },
+    }},
     "4.4.0": {"recorded_at": "2026-11-18", "next_version": "4.5.0", "changes": {}},
     "4.2.0": {"recorded_at": "2026-10-27", "next_version": "4.4.0", "changes": {}},
     "3.12.0": {"recorded_at": "2026-10-25", "next_version": "4.2.0", "changes": {}},

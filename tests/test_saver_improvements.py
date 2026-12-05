@@ -103,22 +103,47 @@ class SaverImprovements(unittest.TestCase):
             with self.subTest(module=module.__name__):
                 usage = {"input_tokens": 1_000_000, "cached_input_tokens": 1_000_000}
                 self.assertEqual(module._usage_cost("claude-sonnet-5-5", usage), Decimal("0.1"))
+                self.assertNotIn("claude-fable-5-1", module.STANDARD_USAGE_RATES)
                 with module.usage_price_version("3.11.1"):
                     self.assertEqual(module._usage_cost("claude-sonnet-5-5", usage), Decimal("0.2"))
-                    self.assertEqual(module.active_usage_rates()["claude-fable-5-1"],
-                                     module.STANDARD_USAGE_RATES["claude-fable-5-1"])
-                self.assertEqual(module.active_price_version(), "4.5.0")
+                    self.assertEqual(module.active_usage_rates()["claude-fable-5-1"]["input"], Decimal("10.00"))
+                self.assertEqual(module.active_price_version(), "4.7.0")
                 with self.assertRaises(ValueError):
                     with module.usage_price_version("unregistered"):
                         pass
-                self.assertEqual(module.active_price_version(), "4.5.0")
+                self.assertEqual(module.active_price_version(), "4.7.0")
 
     def test_price_deltas_restore_rates_without_mutating_other_versions(self):
+        legacy_models = {
+            "claude-fable-5-1": {
+                "input": Decimal("10.00"), "cached_input": Decimal("0.25"),
+                "cache_write_input": Decimal("12.50"), "output": Decimal("50.00"),
+                "cache_write_input_1h": Decimal("20.00"),
+            },
+            "gpt-6-astra": {
+                "input": Decimal("10.00"), "cached_input": Decimal("1.00"),
+                "cache_write_input": Decimal("12.50"), "output": Decimal("50.00"),
+            },
+            "gpt-6.1-sol": {
+                "input": Decimal("2.00"), "cached_input": Decimal("0.10"),
+                "cache_write_input": Decimal("2.50"), "output": Decimal("10.00"),
+            },
+            "gemini-4-argon": {
+                "input": Decimal("2.00"), "cached_input": Decimal("0.10"),
+                "cache_write_input": Decimal("0.1875"), "output": Decimal("10.00"),
+            },
+            "muse-spark-1.3-contributor-free": {
+                "input": Decimal("0.10"), "cached_input": Decimal("0.002"),
+                "cache_write_input": Decimal("0.10"), "output": Decimal("0.20"),
+            },
+        }
         for module in (codex_save, claude_save, opencode_save, pi_save):
             current = copy.deepcopy(module.STANDARD_USAGE_RATES)
-            for version in ("4.4.0", "4.2.0", "3.12.0", "3.11.1"):
+            for version in ("4.5.0", "4.4.0", "4.2.0", "3.12.0", "3.11.1"):
                 with self.subTest(module=module.__name__, version=version):
                     expected = copy.deepcopy(current)
+                    for model, rates in legacy_models.items():
+                        expected[model] = dict(rates)
                     if version == "3.11.1":
                         expected["claude-sonnet-5-5"]["cached_input"] = Decimal("0.20")
                     with module.usage_price_version(version):
@@ -132,11 +157,11 @@ class SaverImprovements(unittest.TestCase):
             future = copy.deepcopy(current)
             future["claude-sonnet-5-5"]["cached_input"] = Decimal("0.30")
             future["future-model"] = {"input": Decimal("1")}
-            removed = future.pop("gpt-6-astra")
+            removed = future.pop("gpt-6.2-astra")
             history = dict(module.PRICE_HISTORY)
-            history["4.5.0"] = {"next_version": "future", "changes": {
+            history["4.7.0"] = {"next_version": "future", "changes": {
                 "claude-sonnet-5-5": {"cached_input": Decimal("0.10")},
-                "gpt-6-astra": removed}}
+                "gpt-6.2-astra": removed}}
             with mock.patch.object(module, "STANDARD_USAGE_RATES", future), \
                     mock.patch.object(module, "PRICE_VERSION", "future"), \
                     mock.patch.object(module, "PRICE_HISTORY", history):
@@ -148,28 +173,26 @@ class SaverImprovements(unittest.TestCase):
                                          Decimal(expected))
                         self.assertEqual(restored["future-model"], {"input": Decimal("1")})
                         if version == "future":
-                            self.assertNotIn("gpt-6-astra", restored)
+                            self.assertNotIn("gpt-6.2-astra", restored)
                         else:
-                            self.assertEqual(restored["gpt-6-astra"], current["gpt-6-astra"])
-                self.assertNotIn("gpt-6-astra", future)
+                            self.assertEqual(restored["gpt-6.2-astra"], current["gpt-6.2-astra"])
+                self.assertNotIn("gpt-6.2-astra", future)
 
     def test_cache_display_uses_token_weighted_input_and_preserves_cost(self):
-        for module in (codex_save, claude_save, opencode_save, pi_save):
+        for module in (codex_save, agy_save, claude_save, opencode_save, pi_save):
             with self.subTest(module=module.__name__):
-                a = {"input_tokens": 100, "cached_input_tokens": 20,
+                a = {"input_tokens": 100, "cached_input_tokens": 20, "total_tokens": 200,
                      "cache_write_input_tokens": 30, "cost_usd": Decimal("1.23")}
-                b = {"input_tokens": 900, "cached_input_tokens": 900,
+                b = {"input_tokens": 900, "cached_input_tokens": 900, "total_tokens": 10800,
                      "cost_usd": Decimal("2.34")}
                 usage = {"input_tokens": 1000, "cached_input_tokens": 920,
                          "output_tokens": 10000, "total_tokens": 11000,
                          "total_cost_usd": Decimal("3.57"), "by_model": {"a": a, "b": b}}
                 section = module.build_usage_section(usage)
-                self.assertIn("a $1.23 · Cache: 20.0%", section)
-                self.assertIn("b $2.34 · Cache: 100.0%", section)
-                self.assertTrue(section.endswith(" · Cache: 92.0%\n"))
-                answer = module.format_message_usage(usage)
-                self.assertIn("11,000 tok · $3.57", answer)
-                self.assertTrue(answer.endswith(" · Cache: 92.0%"))
+                details = ("11,000 tok · $3.57 (a 200 tok · $1.23 · Cache: 20.0%、"
+                           "b 10,800 tok · $2.34 · Cache: 100.0%) · Cache: 92.0%")
+                self.assertEqual(section, "💰 **Usage (USD換算)**: Total: " + details + "\n")
+                self.assertEqual(module.format_message_usage(usage), "Usage: " + details)
                 for raw in ({}, {"input_tokens": 0, "cached_input_tokens": 0},
                             {"input_tokens": 10, "cached_input_tokens": 11},
                             {"input_tokens": 10, "cached_input_tokens": -1}):
@@ -181,7 +204,7 @@ class SaverImprovements(unittest.TestCase):
         for module in (codex_save, claude_save, opencode_save, pi_save):
             with self.subTest(module=module.__name__):
                 self.assertEqual(set(module.PRICE_CHECKED_AT), set(module.STANDARD_USAGE_RATES))
-                self.assertEqual(set(module.PRICE_CHECKED_AT.values()), {"2026-10-28", "2026-11-18", "2026-11-19"})
+                self.assertEqual(set(module.PRICE_CHECKED_AT.values()), {"2026-12-06"})
 
     def test_price_frontmatter_only_lists_used_models_and_sources(self):
         for module in (codex_save, claude_save, opencode_save, pi_save):
@@ -189,13 +212,15 @@ class SaverImprovements(unittest.TestCase):
                 usage = {"by_model": {"openai/gpt-6.1-terra": {},
                                       "anthropic/claude-sonnet-5.5": {}, "unknown": {}}}
                 fields = "\n".join(module.usage_price_fields(usage))
-                self.assertIn('"gpt-6.1-terra": "2026-10-28"', fields)
-                self.assertIn('"claude-sonnet-5-5": "2026-10-28"', fields)
+                self.assertIn('"gpt-6.1-terra": "2026-12-06"', fields)
+                self.assertIn('"claude-sonnet-5-5": "2026-12-06"', fields)
                 self.assertIn('"unknown": null', fields)
                 self.assertIn('"gpt":', fields)
                 self.assertIn('"claude":', fields)
                 self.assertNotIn('"gemini', fields)
                 self.assertNotIn('"gpt-6-luna"', fields)
+                nemotron_fields = "\n".join(module.usage_price_fields({"by_model": {"nemotron-3-ultra-free": {}}}))
+                self.assertIn('"nemotron": "https://openrouter.ai/api/v1/models"', nemotron_fields)
                 with module.usage_price_version("3.11.1"):
                     historical = "\n".join(module.usage_price_fields(usage))
                     self.assertIn('"claude-sonnet-5-5": null', historical)
@@ -219,7 +244,7 @@ class SaverImprovements(unittest.TestCase):
         self.assertIn('total_cost_usd: 0.000305', target.read_text())
         self.assertIn('price_checked_at:', target.read_text())
         # A legacy note without provenance must not silently pretend its price is known.
-        target.write_text(target.read_text().replace('  price_version: "4.5.0"\n', ''))
+        target.write_text(target.read_text().replace('  price_version: "4.7.0"\n', ''))
         before = target.read_bytes()
         with self.assertRaisesRegex(ValueError, "価格版がありません"):
             rebuild_session.rebuild(**args, pricing="preserve")

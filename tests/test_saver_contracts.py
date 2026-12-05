@@ -1,9 +1,11 @@
 """全saverの出力・再実行・復旧契約を、provider固有のfixtureで検証する。"""
+from copy import deepcopy
 import importlib.util
 import json
 import os
 from pathlib import Path
 import re
+import sqlite3
 import subprocess
 import tempfile
 import unittest
@@ -81,7 +83,7 @@ class SaverContracts(unittest.TestCase):
             return [{"type": "user", "timestamp": self.stamp, "message": {"content": user}},
                     {"type": "assistant", "timestamp": self.stamp, "message": message}]
         if provider == "opencode":
-            info = {"id": "a"+str(turn), "role": "assistant", "modelID": "muse-spark-1.3-contributor-free", "time": {"created": self.stamp}}
+            info = {"id": "a"+str(turn), "role": "assistant", "modelID": "gpt-6.2-sol", "time": {"created": self.stamp}}
             if usage:
                 info["tokens"] = {"input": 10, "output": 5}
             return [{"info": {"id": "u"+str(turn), "role": "user", "time": {"created": self.stamp}}, "parts": [{"type": "text", "text": user}]},
@@ -118,6 +120,36 @@ class SaverContracts(unittest.TestCase):
                 module = self.modules[provider]
                 self.assertFalse(list(module.OUTPUT_BASE.glob("*.md")))
                 self.assertFalse(module.state_path("contract").exists())
+
+    def test_all_five_show_missing_session_usage_consistently(self):
+        for provider in PROVIDERS:
+            with self.subTest(provider=provider):
+                path = self.save(provider, self.rows(provider, usage=False))
+                content = path.read_text()
+                self.assertEqual(content.count("💰 **Usage (USD換算)**: N/A"), 1)
+                self.assertNotIn("> <small>Usage:", content)
+                quota_count = 1 if provider in {"codex", "agy", "claude"} else 0
+                self.assertEqual(content.count("📊 **Quota**: N/A"), quota_count)
+                if quota_count:
+                    self.assertIn("📊 **Quota**: N/A\n\n💰 **Usage (USD換算)**: N/A", content)
+
+    def test_full_session_savers_show_all_models_in_the_answer_usage(self):
+        for provider in ("opencode", "pi"):
+            with self.subTest(provider=provider):
+                user, answer = self.rows(provider)
+                tool = deepcopy(answer)
+                if provider == "opencode":
+                    tool["info"].update(id="tool", modelID="gemini-4-neon")
+                    tool["info"]["tokens"]["cache"] = {"read": 10}
+                    tool["parts"] = [{"type": "tool", "tool": "read"}]
+                else:
+                    tool["id"] = "tool"
+                    tool["message"].update(model="gemini-4-neon", content=[{"type": "toolCall", "name": "read"}])
+                    tool["message"]["usage"]["cacheRead"] = 10
+                content = self.save(provider, [user, tool, answer]).read_text()
+                total = re.search(r"(?m)^💰 \*\*Usage \(USD換算\)\*\*: Total: (.+)$", content)[1]
+                self.assertRegex(total, r"^40 tok · \$[^ ]+ \(gemini-4-neon 25 tok · \$[^ ]+ · Cache: 50\.0%[、)]")
+                self.assertIn("> <small>Usage: " + total + " · 取得コスト: 未取得</small>", content)
 
     def test_identical_save_preserves_note_but_refreshes_state_last_use(self):
         for provider, module in self.modules.items():
@@ -296,13 +328,13 @@ class SaverContracts(unittest.TestCase):
                             # 総入力にはread10万/write5万を含む。倍率は通常入力とcacheの双方へ。
                             usage = {"input_tokens": tokens, "cached_input_tokens": 100_000,
                                      "cache_write_input_tokens": 50_000, "output_tokens": 10}
-                            self.assertEqual(module._usage_cost("openai/gpt-6.1-sol", usage),
+                            self.assertEqual(module._usage_cost("openai/gpt-6.2-sol", usage),
                                              Decimal(increased if enabled else normal))
-                            self.assertEqual(module.is_long_context_usage("openai/gpt-6.1-sol", usage),
+                            self.assertEqual(module.is_long_context_usage("openai/gpt-6.2-sol", usage),
                                              enabled and tokens > 272_000)
             self.assertIsNone(module._usage_cost("unregistered-model", {"input_tokens": 300_000}))
             for invalid in (None, True, -1, "300000"):
-                self.assertIsNone(module._usage_cost("gpt-6.1-sol", {"input_tokens": invalid}))
+                self.assertIsNone(module._usage_cost("gpt-6.2-sol", {"input_tokens": invalid}))
 
     def test_reference_pricing_is_per_record_and_native_cost_is_preserved(self):
         codex, opencode, pi = (self.modules[name] for name in ("codex", "opencode", "pi"))
@@ -310,19 +342,19 @@ class SaverContracts(unittest.TestCase):
             if provider == "codex":
                 return {"input_tokens": fresh, "output_tokens": 10_000, "total_tokens": fresh + 10_000}
             if provider == "opencode":
-                return opencode._message_usage({"modelID": "gpt-6.1-sol", "cost": cost,
+                return opencode._message_usage({"modelID": "gpt-6.2-sol", "cost": cost,
                     "tokens": {"input": fresh, "output": 10_000}})
-            return pi.normalize_pi_usage({"input": fresh, "output": 10_000}, "gpt-6.1-sol")
+            return pi.normalize_pi_usage({"input": fresh, "output": 10_000}, "gpt-6.2-sol")
         for provider in ("codex", "opencode", "pi"):
             module = self.modules[provider]
             with self.subTest(provider=provider):
-                records = [{"type": "assistant", "model": "gpt-6.1-sol", "usage": normalized(provider, 150_000)}
+                records = [{"type": "assistant", "model": "gpt-6.2-sol", "usage": normalized(provider, 150_000)}
                            for _ in range(2)]
                 summary = module.summarize_usage(records)
                 self.assertEqual(summary["total_cost_usd"], Decimal("0.8"))
                 self.assertNotIn("long_context", summary)
                 large = normalized(provider, 300_000)
-                self.assertEqual(module._usage_cost("gpt-6.1-sol", large),
+                self.assertEqual(module._usage_cost("gpt-6.2-sol", large),
                                  Decimal("0.7" if provider == "codex" else "1.35"))
                 if provider != "codex":
                     self.assertTrue(large["long_context"])
@@ -331,15 +363,15 @@ class SaverContracts(unittest.TestCase):
         self.assertEqual(Decimal(native["reported_cost_usd"]), Decimal("7.5"))
         self.assertTrue(native["long_context"])
         self.assertEqual(opencode.summarize_usage([
-            {"type": "assistant", "model": "gpt-6.1-sol", "usage": native}])["total_cost_usd"], Decimal("1.35"))
+            {"type": "assistant", "model": "gpt-6.2-sol", "usage": native}])["total_cost_usd"], Decimal("1.35"))
         for provider in ("opencode", "pi"):
             with self.subTest(saved_provider=provider):
                 rows = self.rows(provider)
                 if provider == "opencode":
-                    rows[1]["info"].update(modelID="gpt-6.1-sol", cost=0,
+                    rows[1]["info"].update(modelID="gpt-6.2-sol", cost=0,
                         tokens={"input": 300_000, "output": 10_000})
                 else:
-                    rows[1]["message"].update(model="gpt-6.1-sol", usage={"input": 300_000, "output": 10_000})
+                    rows[1]["message"].update(model="gpt-6.2-sol", usage={"input": 300_000, "output": 10_000})
                 path = self.save(provider, rows)
                 self.assertIn("total_cost_usd: 1.35", path.read_text())
                 self.assertIn("Usage: 310,000 tok · $1.35 ⚠︎ 272K+", path.read_text())
@@ -347,11 +379,11 @@ class SaverContracts(unittest.TestCase):
                     rows[1]["info"]["cost"] = 7.5
                     self.save(provider, rows)
                     self.assertIn("total_cost_usd: 1.35", path.read_text())
-                    self.assertIn("Usage: 310,000 tok · $1.35 ⚠︎ 272K+ · 取得コスト: $7.5 · Cache: 0.0%</small>", path.read_text())
+                    self.assertIn("Usage: 310,000 tok · $1.35 ⚠︎ 272K+ · Cache: 0.0% · 取得コスト: $7.5</small>", path.read_text())
 
     def test_codex_long_context_toggle_refreshes_existing_note(self):
         module = self.modules["codex"]
-        rows = self.price_rows("codex", "gpt-6.1-sol")
+        rows = self.price_rows("codex", "gpt-6.2-sol")
         rows[-1]["payload"]["usage"] = {"input_tokens": 300_000, "cached_input_tokens": 100_000,
             "cache_write_input_tokens": 50_000, "output_tokens": 10, "total_tokens": 300_010}
         for enabled, expected in ((False, "0.4351"), (True, "0.87015"), (False, "0.4351")):
@@ -398,13 +430,13 @@ class SaverContracts(unittest.TestCase):
 
     def test_all_registered_prices_are_used_by_each_usage_saver(self):
         # 入力10/出力5の期待額を別途計算し、raw入力から保存まで検証する。
-        prices = {"gpt-6.2-astra": "0.00028", "gpt-6.2-sol": "0.00007", "deepseek-v4.1-flash": "0.000009", "gpt-6-astra": "0.00035", "gpt-6.1-sol": "0.00007",
-                  "gpt-6.1-terra": "0.000035", "gpt-6-luna": "0.0000035", "muse-spark-1.3-contributor-free": "0.000002",
+        prices = {"gpt-6.2-astra": "0.00028", "gpt-6.2-sol": "0.00007", "deepseek-v4.1-flash": "0.000009",
+                  "gpt-6.1-terra": "0.000035", "gpt-6-luna": "0.0000035",
                   "nemotron-3-ultra-free": "0.000016", "claude-opus-5-5": "0.00014",
                   "claude-sonnet-5-5": "0.00007", "claude-haiku-5-5": "0.0000035",
-                  "gemini-4-argon": "0.00007", "gemini-4-neon": "0.000105", "gemini-4-hydrogen": "0.0000525",
+                  "gemini-4-carbon": "0.00014", "gemini-4-neon": "0.000105", "gemini-4-hydrogen": "0.0000525",
                   "gemini-3.8-flash": "0.00002625",
-                  "claude-fable-5-1": "0.00035"}
+                  "claude-fable-5-2": "0.00028"}
         for provider in ("codex", "claude", "opencode", "pi"):
             self.assertEqual(set(self.modules[provider].STANDARD_USAGE_RATES), set(prices))
             for model, price in prices.items():
@@ -413,10 +445,10 @@ class SaverContracts(unittest.TestCase):
                     content = path.read_text()
                     self.assertIn("total_cost_usd: " + price, content)
                     suffix = " · 取得コスト: 未取得" if provider in {"opencode", "pi"} else ""
-                    self.assertIn("Usage: 15 tok · $" + price + suffix + " · Cache: 0.0%</small>", content)
+                    self.assertIn("Usage: 15 tok · $" + price + " · Cache: 0.0%" + suffix + "</small>", content)
 
         claude = self.modules["claude"]
-        usage = claude._claude_usage_record({"model": "gpt-6.1-sol", "usage": {
+        usage = claude._claude_usage_record({"model": "gpt-6.2-sol", "usage": {
             "input_tokens": 150_001, "cache_read_input_tokens": 100_000,
             "cache_creation_input_tokens": 50_000, "output_tokens": 10}})
         self.assertTrue(usage["long_context"])
@@ -450,7 +482,7 @@ class SaverContracts(unittest.TestCase):
                         with module.usage_price_version("4.2.0"):
                             self.assertEqual(module._usage_cost(alias, {"input_tokens": 10}),
                                              Decimal(rates[0]) / 100_000)
-                        self.assertEqual(module.PRICE_CHECKED_AT[model], "2026-11-18")
+                        self.assertEqual(module.PRICE_CHECKED_AT[model], "2026-12-06")
 
     def test_terra_token_rates_long_context_and_price_history(self):
         for provider in ("codex", "claude", "opencode", "pi"):
@@ -473,7 +505,7 @@ class SaverContracts(unittest.TestCase):
                     for version in ("3.11.1", "3.12.0"):
                         with module.usage_price_version(version):
                             self.assertEqual(module._usage_cost(model, {"input_tokens": 10}), Decimal("0.00001"))
-                    self.assertEqual(module.PRICE_CHECKED_AT["gpt-6.1-terra"], "2026-10-28")
+                    self.assertEqual(module.PRICE_CHECKED_AT["gpt-6.1-terra"], "2026-12-06")
 
     def test_gemini_openrouter_alias_cache_reasoning_and_large_input(self):
         aliases = ("google/gemini-3.8-flash", "gemini-3.8-flash", "gemini3.8-flash")
@@ -511,16 +543,21 @@ class SaverContracts(unittest.TestCase):
 
     def test_gemini4_rates_openrouter_prefix_large_input_and_history(self):
         cases = (
-            ("gemini-4-argon", ("2.00", "0.10", "0.1875", "10.00")),
-            ("gemini-4-neon", ("3.00", "0.15", "0.0833333333333333", "15.00")),
-            ("gemini-4-hydrogen", ("1.50", "0.075", "0.0833333333333333", "7.50")),
+            ("gemini-4-carbon", ("4.00", "0.20", "0.375", "20.00"), None),
+            ("gemini-4-neon", ("3.00", "0.15", "0.0833333333333333", "15.00"), "20261118"),
+            ("gemini-4-hydrogen", ("1.50", "0.075", "0.0833333333333333", "7.50"), "20261112"),
         )
-        dates = ("20261013", "20261118", "20261112")
+        agy = self.modules["agy"]
+        for suffix in ("gemini-4-carbon-high", "Gemini 4 Carbon (high)"):
+            self.assertEqual(agy.agy_usage_model(suffix), "gemini-4-carbon")
         for provider in ("agy", "codex", "claude", "opencode", "pi"):
             module = self.modules[provider]
-            for (model, rates), date in zip(cases, dates):
+            for model, rates, date in cases:
                 self.assertIsNone(module._usage_cost(model + "-20261119", {"input_tokens": 10}))
-                for alias in (model, "google/" + model, model + "-" + date, "google/" + model + "-" + date):
+                aliases = [model, "google/" + model]
+                if date:
+                    aliases.extend((model + "-" + date, "google/" + model + "-" + date))
+                for alias in aliases:
                     with self.subTest(provider=provider, model=alias):
                         self.assertEqual(module.reference_price_model(alias), model)
                         for usage, expected in zip((
@@ -535,14 +572,22 @@ class SaverContracts(unittest.TestCase):
                             self.assertFalse(module.is_long_context_usage(alias, large))
                             expected_large = (300_000 * Decimal(rates[0]) + 100 * Decimal(rates[3])) / 1_000_000
                             self.assertEqual(module._usage_cost(alias, large), expected_large)
-                        with module.usage_price_version("4.4.0"):
+                        with module.usage_price_version("4.5.0"):
                             self.assertEqual(module._usage_cost(alias, {"input_tokens": 10}),
                                              Decimal(rates[0]) / 100_000)
-                        self.assertEqual(module.PRICE_CHECKED_AT[model], "2026-11-19")
+                        self.assertEqual(module.PRICE_CHECKED_AT[model], "2026-12-06")
 
     def test_removed_price_models_keep_tokens_without_reference_estimate(self):
+        legacy = {
+            "claude-fable-5-1": "0.00035",
+            "gpt-6.1-sol": "0.00007",
+            "gpt-6-astra": "0.00035",
+            "gemini-4-argon": "0.00007",
+            "muse-spark-1.3-contributor-free": "0.000002",
+        }
         for provider in ("codex", "claude", "opencode", "pi"):
-            for model in ("gpt-6-sol", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna"):
+            module = self.modules[provider]
+            for model in ("gpt-6-sol", "gpt-5.6-sol", "gpt-5.6-terra", "gpt-5.6-luna", *legacy):
                 with self.subTest(provider=provider, model=model):
                     rows = self.price_rows(provider, model)
                     path = self.save(provider, rows, model)
@@ -557,6 +602,13 @@ class SaverContracts(unittest.TestCase):
                         self.save(provider, rows, model)
                         self.assertNotIn("total_cost_usd:", path.read_text())
                         self.assertIn("  usd: 7.5", path.read_text())
+            with module.usage_price_version("4.5.0"):
+                for model, expected in legacy.items():
+                    with self.subTest(provider=provider, legacy_model=model):
+                        self.assertEqual(
+                            module._usage_cost(model, {"input_tokens": 10, "output_tokens": 5}),
+                            Decimal(expected),
+                        )
 
     def test_claude_late_usage_updates_existing_answer_once(self):
         module = self.modules["claude"]
@@ -784,6 +836,45 @@ class SaverContracts(unittest.TestCase):
             module.handle_stop_event(payload)
         return Path(module.load_state(session)["output_path"])
 
+    def test_agy_skips_only_browser_subagent_notes(self):
+        module = self.modules["agy"]
+        data_dir = self.root / "antigravity-cli"
+        data_dir.mkdir()
+        with sqlite3.connect(str(data_dir / "conversation_summaries.db")) as connection:
+            connection.execute(
+                "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, "
+                "parent_conversation_id TEXT, agent_name TEXT)"
+            )
+            connection.executemany("INSERT INTO conversation_summaries VALUES (?, ?, ?)", [
+                ("browser-child", "parent", "browser"),
+                ("parent", "", ""),
+                ("research-child", "parent", "research"),
+            ])
+        marker = data_dir / "brain/parent/.system_generated/subagents/early-browser.json"
+        marker.parent.mkdir(parents=True)
+        marker.write_text(json.dumps({
+            "conversationId": "early-browser", "subagentDescriptor": {"typeName": "browser"},
+        }))
+        rows = self.rows("agy", answer="操作結果")
+        for session in ("browser-child", "early-browser", "parent", "research-child", "missing-summary"):
+            with self.subTest(session=session):
+                transcript = data_dir / "brain" / session / ".system_generated/logs/transcript_full.jsonl"
+                transcript.parent.mkdir(parents=True)
+                # 子セッションにも、従来なら保存されていたモデルの応答を置く。
+                transcript.write_text("".join(json.dumps(row) + "\n" for row in
+                                              (rows[1:] if session != "parent" else rows)))
+                with patch.object(module, "retrieve_quota", return_value=None) as quota:
+                    module.handle_stop_event({"conversationId": session, "transcriptPath": str(transcript)})
+                state = module.load_state(session)
+                if session in {"browser-child", "early-browser"}:
+                    quota.assert_not_called()
+                    self.assertFalse(module.state_path(session).exists())
+                    diagnostic = json.loads(module.diagnostic_path(session).read_text())
+                    self.assertEqual(diagnostic["skip_reason"], "browser_subagent")
+                else:
+                    self.assertTrue(Path(state["output_path"]).is_file())
+        self.assertEqual(len(list(module.OUTPUT_BASE.glob("*.md"))), 3)
+
     def test_agy_stop_observation_is_fixed_and_recovers_after_state_loss(self):
         module = self.modules["agy"]
         rows = self.rows("agy")
@@ -846,6 +937,63 @@ class SaverContracts(unittest.TestCase):
         self.assertIn("80.0%", complete)
         self.save_agy_stop(rows, self.created + timedelta(seconds=20))
         self.assertEqual(path.read_text(), complete)
+
+    def test_agy_shows_model_usage_including_tools_after_the_answer(self):
+        user, answer = self.rows("agy")
+        answer.update(step_index=3, status="DONE", model="gemini-4-hydrogen-high",
+                      input_tokens=100, cache_read_tokens=0, output_tokens=10)
+        tool = dict(answer, step_index=2, model="gemini-4-neon-high", input_tokens=10, cache_read_tokens=90,
+                    content="", tool_calls=[{"name": "read_file"}])
+        rows = [user, tool, answer]
+        path = self.save_agy_stop(rows, self.created)
+        first = path.read_text()
+        self.assertIn("Total: 220 tok", first)
+        self.assertIn("Usage: 220 tok", first)
+        self.assertIn("(gemini-4-neon 110 tok · $", first)
+        self.assertIn("、gemini-4-hydrogen 110 tok · $", first)
+
+        # 本文の後にツール呼び出しだけが増えても、次のターンに混入させない。
+        next_user, next_answer = self.rows("agy", 3, "次の質問", "次の回答")
+        next_answer.update(status="DONE", model="gemini-4-hydrogen-high",
+                           input_tokens=200, cache_read_tokens=0, output_tokens=10)
+        rows.extend([dict(tool, step_index=4), next_user, next_answer])
+        self.save_agy_stop(rows, self.created + timedelta(seconds=10))
+        complete = path.read_text()
+        self.assertIn("Total: 540 tok", complete)
+        self.assertIn("Usage: 330 tok", complete)
+        self.assertIn("(gemini-4-neon 220 tok · $", complete)
+        self.assertIn("、gemini-4-hydrogen 110 tok · $", complete)
+        self.assertIn("Usage: 210 tok", complete)
+        answer_usage = re.findall(r"(?m)^> <small>Usage: .*$", complete)
+        self.assertEqual(len(answer_usage), 2)
+        self.assertRegex(answer_usage[0], r"\(gemini-4-neon [^、]+ · Cache: 90\.0%、"
+                                         r"gemini-4-hydrogen [^)]+ · Cache: 0\.0%\) · Cache: 60\.0%")
+        self.assertNotIn("(gemini-", answer_usage[1])
+        self.assertNotIn("回答本文に対応しないUsage", complete)
+        self.save_agy_stop(rows, self.created + timedelta(seconds=20))
+        self.assertEqual(path.read_text(), complete)
+
+    def test_agy_lists_usage_without_a_visible_answer_and_moves_it_when_answer_arrives(self):
+        user, answer = self.rows("agy")
+        answer.update(step_index=3, status="DONE", model="gemini-4-neon-high",
+                      input_tokens=100, cache_read_tokens=0, output_tokens=10)
+        tool = dict(answer, step_index=2, content="", tool_calls=[{"name": "read_file"}])
+        rows = [user, tool]
+        path = self.save_agy_stop(rows, self.created)
+        pending = path.read_text()
+        self.assertIn("Total: 110 tok", pending)
+        self.assertIn("**回答本文に対応しないUsage**: 110 tok", pending)
+        self.assertNotIn("> <small>Usage:", pending)
+        self.save_agy_stop(rows, self.created + timedelta(seconds=10))
+        self.assertEqual(path.read_text(), pending)
+
+        rows.append(answer)
+        self.save_agy_stop(rows, self.created + timedelta(seconds=20))
+        complete = path.read_text()
+        self.assertIn("Total: 220 tok", complete)
+        self.assertIn("> <small>Usage: 220 tok", complete)
+        self.assertNotIn("回答本文に対応しないUsage", complete)
+        self.assertEqual(complete.count("💰 **Usage (USD換算)**:"), 1)
 
     def test_agy_shows_quota_only_for_model_groups_used_in_responses(self):
         module = self.modules["agy"]

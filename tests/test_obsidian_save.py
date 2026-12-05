@@ -66,19 +66,19 @@ class TestSaveScripts(unittest.TestCase):
         raw = {'input_tokens': 100, 'output_tokens': 10,
                'cache_read_input_tokens': 50, 'cache_creation_input_tokens': 30,
                'cache_creation': {'ephemeral_5m_input_tokens': 20, 'ephemeral_1h_input_tokens': 10}}
-        for model in ('claude-fable-5-1', 'anthropic/claude-fable-5.1', 'claude-fable-5-1-20261022'):
+        for model in ('claude-fable-5-2', 'anthropic/claude-fable-5.2', 'claude-fable-5-2-20261201'):
             with self.subTest(model=model):
                 record = claude_save._claude_usage_record({'model': model, 'usage': raw})
-                self.assertEqual(record['cost_usd'], claude_save.Decimal('0.0019625'))
+                self.assertEqual(record['cost_usd'], claude_save.Decimal('0.00157'))
                 self.assertEqual(record['total_tokens'], 190)
         for override in ({'speed': 'fast'}, {'inference_geo': 'us'}, {'cache_creation': {}}):
             record = claude_save._claude_usage_record(
-                {'model': 'claude-fable-5-1', 'usage': dict(raw, **override)})
+                {'model': 'claude-fable-5-2', 'usage': dict(raw, **override)})
             self.assertNotIn('cost_usd', record)
 
     def test_claude_stop_wait_ignores_sidechain_answers(self):
         transcript = self.test_dir / 'sidechain.jsonl'
-        message = {'model': 'claude-fable-5-1', 'content': '親回答',
+        message = {'model': 'claude-fable-5-2', 'content': '親回答',
                    'usage': {'input_tokens': 10, 'output_tokens': 5}}
         rows = [{'type': 'assistant', 'message': message},
                 {'type': 'assistant', 'isSidechain': True,
@@ -102,7 +102,7 @@ class TestSaveScripts(unittest.TestCase):
             (claude_save, [
                 {'type': 'user', 'message': {'content': [{'type': 'text', 'text': None},
                     {'type': 'text', 'text': '質問'}]}},
-                {'type': 'assistant', 'message': {'id': 'answer', 'model': 'claude-fable-5-1',
+                {'type': 'assistant', 'message': {'id': 'answer', 'model': 'claude-fable-5-2',
                     'content': [{'type': 'text', 'text': {}}, {'type': 'text', 'text': '正常回答'}],
                     'usage': {'input_tokens': 10, 'output_tokens': 5}}}]),
         )
@@ -778,7 +778,7 @@ Response text
         refreshed = codex_save.refresh_answer_usage_metadata(legacy_split, [user, first, second])
         self.assertEqual(refreshed.count("Usage:"), 1)
         self.assertIn(
-            "Usage: 45 tok · $0.000075 (gpt-6-luna 15 tok・$0.000015)", refreshed,
+            "Usage: 45 tok · $0.000075 · Cache: N/A · 子エージェント分 (gpt-6-luna 15 tok · $0.000015 · Cache: N/A)", refreshed,
         )
         self.assertLess(refreshed.index("part 1"), refreshed.index("Usage: 45 tok"))
         self.assertLess(refreshed.index("Usage: 45 tok"), refreshed.index("part 2"))
@@ -792,7 +792,8 @@ Response text
         )
         self.assertEqual(
             mixed,
-            "Usage: 50 tok · $0.000015 (gpt-6-luna 30 tok・$0.000015、unknown-model 20 tok・換算不可) · Cache: N/A",
+            "Usage: 50 tok · $0.000015 · Cache: N/A · 子エージェント分 "
+            "(gpt-6-luna 30 tok · $0.000015 · Cache: N/A、unknown-model 20 tok · 換算不可 · Cache: N/A)",
         )
 
     def test_codex_tool_use_inserts_one_blank_line_before_next_answer(self):
@@ -925,7 +926,7 @@ Response text
                     "thread_token_usage": {"total_tokens": 999999},
                 },
             },
-            {"type": "turn_context", "payload": {"model": "gpt-6-astra"}},
+            {"type": "turn_context", "payload": {"model": "gpt-6.2-astra"}},
             {
                 "type": "token_usage_record",
                 "payload": {
@@ -948,12 +949,12 @@ Response text
         self.assertEqual(usage["total_tokens"], 350)
         self.assertEqual(usage["input_tokens"], 300)
         self.assertEqual(usage["by_model"]["gpt-6-luna"]["total_tokens"], 120)
-        self.assertEqual(usage["by_model"]["gpt-6-astra"]["total_tokens"], 230)
+        self.assertEqual(usage["by_model"]["gpt-6.2-astra"]["total_tokens"], 230)
         # 通常入力（input - cached - cache write）、キャッシュ入力、cache write、
         # 出力を別単価で加算する。reasoning_output_tokens は output_tokens の内数。
-        self.assertEqual(str(usage["total_cost_usd"]), "0.00333915")
+        self.assertEqual(str(usage["total_cost_usd"]), "0.00266715")
         self.assertEqual(str(usage["by_model"]["gpt-6-luna"]["cost_usd"]), "0.00001915")
-        self.assertEqual(str(usage["by_model"]["gpt-6-astra"]["cost_usd"]), "0.00332")
+        self.assertEqual(str(usage["by_model"]["gpt-6.2-astra"]["cost_usd"]), "0.002648")
 
         # 既定では272K超も通常単価。設定を有効にすると各recordへ長文倍率を適用する。
         long_context = {
@@ -962,9 +963,9 @@ Response text
             "cache_write_input_tokens": 0,
             "output_tokens": 10,
         }
-        self.assertEqual(str(codex_save._usage_cost("gpt-6-astra", long_context)), "2.72051")
+        self.assertEqual(str(codex_save._usage_cost("gpt-6.2-astra", long_context)), "2.176408")
         with mock.patch.object(codex_save, "APPLY_LONG_CONTEXT_PRICING", True):
-            self.assertEqual(str(codex_save._usage_cost("gpt-6-astra", long_context)), "5.44077")
+            self.assertEqual(str(codex_save._usage_cost("gpt-6.2-astra", long_context)), "4.352616")
 
         gpt6_usage = {
             "input_tokens": 1000000,
@@ -972,18 +973,19 @@ Response text
             "cache_write_input_tokens": 100000,
             "output_tokens": 100000,
         }
-        self.assertEqual(codex_save._usage_cost("gpt-6-astra", gpt6_usage), codex_save.Decimal("13.45"))
+        self.assertEqual(codex_save._usage_cost("gpt-6.2-astra", gpt6_usage), codex_save.Decimal("10.68"))
         self.assertEqual(
-            codex_save._usage_cost("gpt-6.1-sol", gpt6_usage), codex_save.Decimal("2.67")
+            codex_save._usage_cost("gpt-6.2-sol", gpt6_usage), codex_save.Decimal("2.67")
         )
         self.assertEqual(str(codex_save._usage_cost("gpt-6-luna", gpt6_usage)), "0.1345")
 
         path = codex_save.create_md_file("usage-session", "myproj", datetime.now(JST), usage=usage)
         content = path.read_text(encoding="utf-8")
         self.assertIn("usage:", content)
-        self.assertIn("total_cost_usd: 0.00333915", content)
+        self.assertIn("total_cost_usd: 0.00266715", content)
         self.assertIn('"gpt-6-luna":', content)
-        self.assertIn("💰 **Usage (USD換算)**: Total: $0.00333915 (gpt-6-luna $0.00001915 · Cache: 10.0%、gpt-6-astra $0.00332 · Cache: 10.0%)", content)
+        self.assertIn("💰 **Usage (USD換算)**: Total: 350 tok · $0.00266715 "
+                      "(gpt-6-luna 120 tok · $0.00001915 · Cache: 10.0%、gpt-6.2-astra 230 tok · $0.002648 · Cache: 10.0%)", content)
 
         refreshed = codex_save.update_markdown_metadata(
             content,
@@ -1004,7 +1006,7 @@ Response text
         }
         # 未知モデルが混在しても既知分の総計は保存し、完全な請求額と誤認しない。
         unknown["cost_incomplete"] = True
-        self.assertIn("codex-auto-review 換算不可", codex_save.build_usage_section(unknown))
+        self.assertIn("codex-auto-review 10 tok · 換算不可", codex_save.build_usage_section(unknown))
         self.assertIn("cost_incomplete: true", "\n".join(codex_save.build_usage_frontmatter_fields(unknown)))
         merged = codex_save._merge_usage_summaries(
             usage, {"total_tokens": 10, "by_model": {"codex-auto-review": {
@@ -1211,7 +1213,7 @@ Response text
                 "input_tokens": 100, "cached_input_tokens": 10, "cache_write_input_tokens": 0,
                 "output_tokens": 20, "reasoning_output_tokens": 4, "total_tokens": 120,
             }}},
-            {"type": "turn_context", "payload": {"turn_id": "turn-2", "model": "gpt-6.1-sol"}},
+            {"type": "turn_context", "payload": {"turn_id": "turn-2", "model": "gpt-6.2-sol"}},
             {"type": "event_msg", "payload": {"type": "user_message", "turn_id": "turn-2", "message": "Q2"}},
             {"type": "event_msg", "payload": {"type": "agent_message", "turn_id": "turn-2", "message": "A2"}},
             {"type": "token_usage_record", "payload": {"turn_id": "turn-2", "usage": {
@@ -1598,7 +1600,7 @@ Response text
             self.assertIn("質問", content)
             self.assertIn("回答", content)
             self.assertIn("Usage: 30 tok", content)
-            self.assertNotIn("📊 **Quota**:", content)
+            self.assertIn("📊 **Quota**: N/A", content)
             return process
 
         with mock.patch.object(agy_save.subprocess, "Popen", side_effect=start_quota) as popen:

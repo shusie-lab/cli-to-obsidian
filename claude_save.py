@@ -8,7 +8,7 @@ Claude Code CLI の会話履歴を Obsidian に自動保存するフックスク
   - Stop : ターン終了時に Markdown ファイルの作成・追記を行う
 """
 
-__version__ = "4.6.4"
+__version__ = "4.7.0"
 
 from bisect import bisect_right
 import json
@@ -58,64 +58,30 @@ DEFAULT_SOURCE = "claude-code"
 # Nemotron: https://openrouter.ai/nvidia/nemotron-3-ultra-550b-a55b
 
 # BEGIN GENERATED: usage-prices
-# 参考単価の正本。Opus 5.5のcache readは2026-10-06に公式資料で確認。
-# https://developers.openai.com/api/docs/pricing
-# https://platform.claude.com/docs/en/about-claude/pricing
-# https://dev.meta.ai/docs/pricing-rate-limits/
-# https://openrouter.ai/nvidia/nemotron-3-ultra-550b-a55b
-# Gemini 3.8 Flash: 2026-10-06時点のStandard（年末までの割引価格）。
-# https://ai.google.dev/gemini-api/docs/pricing#gemini-3.8-flash
-# https://openrouter.ai/api/v1/models/google/gemini-3.8-flash/endpoints
-# Haiku 5.5: 2026-10-09確認。10万token超は全token種別で5倍。
-# https://platform.claude.com/docs/en/models/haiku-5-5/overview
-# DeepSeek V4.1 Flash: 2026-10-16確認。固定の参考換算にはピーク単価を使用。
-# https://api-docs.deepseek.com/quick_start/pricing/
+# 参考単価の正本（USD / 100万token、Standard単価）。確認日は PRICE_CHECKED_AT を参照。
+# - OpenAI (GPT): https://developers.openai.com/api/docs/pricing
+#     cache write は30分保持のStandard単価。
+# - Anthropic (Claude): https://platform.claude.com/docs/en/about-claude/pricing
+#     cache write は5分・1時間保持。Haiku 5.5 は入力10万token超で全種別5倍。
+# - Google (Gemini): https://ai.google.dev/gemini-api/docs/pricing
+#     Gemini 3.8 Flash は2026年末までのStandard割引価格。
+# - DeepSeek: https://api-docs.deepseek.com/quick_start/pricing/
+#     Peak単価を使用。自動キャッシュ書込分はcache missの入力単価で換算。
+# - OpenRouter (Gemini cache write / Nemotron): https://openrouter.ai/api/v1/models
+#     Geminiのcache writeはOpenRouter Standardのtoken単価、NemotronはDeepInfra通常単価。
 STANDARD_USAGE_RATES = {
-    # 2026-11-18確認。cache writeは30分保持のStandard単価。
-    # https://developers.openai.com/api/docs/models/gpt-6.2-astra
     "gpt-6.2-astra": {
         "input": Decimal("8.00"),
         "cached_input": Decimal("0.40"),
         "cache_write_input": Decimal("10.00"),
         "output": Decimal("40.00"),
     },
-    # 2026-11-18確認。cache writeは30分保持のStandard単価。
-    # https://developers.openai.com/api/docs/models/gpt-6.2-sol
     "gpt-6.2-sol": {
         "input": Decimal("2.00"),
         "cached_input": Decimal("0.10"),
         "cache_write_input": Decimal("2.50"),
         "output": Decimal("10.00"),
     },
-    # 2026-10-25: https://platform.claude.com/docs/en/models/fable-5-1/overview
-    "claude-fable-5-1": {
-        "input": Decimal("10.00"),
-        "cached_input": Decimal("0.25"),
-        "cache_write_input": Decimal("12.50"),
-        "output": Decimal("50.00"),
-        "cache_write_input_1h": Decimal("20.00"),
-    },
-    "deepseek-v4.1-flash": {
-        "input": Decimal("0.30"),
-        "cached_input": Decimal("0.006"),
-        # 自動キャッシュの書込分もcache missの入力単価で換算。
-        "cache_write_input": Decimal("0.30"),
-        "output": Decimal("1.20"),
-    },
-    "gpt-6-astra": {
-        "input": Decimal("10.00"),
-        "cached_input": Decimal("1.00"),
-        "cache_write_input": Decimal("12.50"),
-        "output": Decimal("50.00"),
-    },
-    "gpt-6.1-sol": {
-        "input": Decimal("2.00"),
-        "cached_input": Decimal("0.10"),
-        "cache_write_input": Decimal("2.50"),
-        "output": Decimal("10.00"),
-    },
-    # GPT-6.1 Terra: 2026-10-27確認。cache writeは30分保持の標準単価。
-    # https://developers.openai.com/api/docs/models/gpt-6.1-terra
     "gpt-6.1-terra": {
         "input": Decimal("1.00"),
         "cached_input": Decimal("0.05"),
@@ -128,55 +94,12 @@ STANDARD_USAGE_RATES = {
         "cache_write_input": Decimal("0.125"),
         "output": Decimal("0.50"),
     },
-    # 2026-11-19確認。2026-11-30までのStandard割引価格（12月1日以降はinput 4.00 / cached 0.20 / output 20.00）。
-    # https://ai.google.dev/gemini-api/docs/pricing#gemini-4-argon
-    # https://openrouter.ai/api/v1/models/google/gemini-4-argon/endpoints
-    "gemini-4-argon": {
-        "input": Decimal("2.00"),
-        "cached_input": Decimal("0.10"),
-        # OpenRouter Standardのinput_cache_writeを100万token単位へ変換。
-        "cache_write_input": Decimal("0.1875"),
-        "output": Decimal("10.00"),
-    },
-    # 2026-11-19確認。Standard単価。
-    # https://ai.google.dev/gemini-api/docs/pricing#gemini-4-neon
-    # https://openrouter.ai/api/v1/models/google/gemini-4-neon/endpoints
-    "gemini-4-neon": {
-        "input": Decimal("3.00"),
-        "cached_input": Decimal("0.15"),
-        # OpenRouter Standardのinput_cache_writeを100万token単位へ変換。
-        "cache_write_input": Decimal("0.0833333333333333"),
-        "output": Decimal("15.00"),
-    },
-    # 2026-11-19確認。Standard単価。
-    # https://ai.google.dev/gemini-api/docs/pricing#gemini-4-hydrogen
-    # https://openrouter.ai/api/v1/models/google/gemini-4-hydrogen/endpoints
-    "gemini-4-hydrogen": {
-        "input": Decimal("1.50"),
-        "cached_input": Decimal("0.075"),
-        # OpenRouter Standardのinput_cache_writeを100万token単位へ変換。
-        "cache_write_input": Decimal("0.0833333333333333"),
-        "output": Decimal("7.50"),
-    },
-    "gemini-3.8-flash": {
-        "input": Decimal("0.75"),
-        "cached_input": Decimal("0.075"),
-        # OpenRouter Standardのinput_cache_writeを100万token単位へ変換。
-        # Googleの時間単位のstorage priceとは別の掲載単位。
-        "cache_write_input": Decimal("0.0416666666666667"),
-        "output": Decimal("3.75"),
-    },
-    "muse-spark-1.3-contributor-free": {
-        "input": Decimal("0.10"),
-        "cached_input": Decimal("0.002"),
-        "cache_write_input": Decimal("0.10"),
-        "output": Decimal("0.20"),
-    },
-    "nemotron-3-ultra-free": {
-        "input": Decimal("0.50"),
-        "cached_input": Decimal("0.10"),
-        "cache_write_input": Decimal("0.50"),
-        "output": Decimal("2.20"),
+    "claude-fable-5-2": {
+        "input": Decimal("8.00"),
+        "cached_input": Decimal("0.20"),
+        "cache_write_input": Decimal("10.00"),
+        "output": Decimal("40.00"),
+        "cache_write_input_1h": Decimal("16.00"),
     },
     "claude-opus-5-5": {
         "input": Decimal("4.00"),
@@ -185,6 +108,13 @@ STANDARD_USAGE_RATES = {
         "output": Decimal("20.00"),
         "cache_write_input_1h": Decimal("8.00"),
     },
+    "claude-sonnet-5-5": {
+        "input": Decimal("2.00"),
+        "cached_input": Decimal("0.10"),
+        "cache_write_input": Decimal("2.50"),
+        "output": Decimal("10.00"),
+        "cache_write_input_1h": Decimal("4.00"),
+    },
     "claude-haiku-5-5": {
         "input": Decimal("0.10"),
         "cached_input": Decimal("0.01"),
@@ -192,13 +122,41 @@ STANDARD_USAGE_RATES = {
         "output": Decimal("0.50"),
         "cache_write_input_1h": Decimal("0.20"),
     },
-    "claude-sonnet-5-5": {
-        "input": Decimal("2.00"),
-        # 2026-10-25: https://platform.claude.com/docs/en/models/sonnet-5-5/overview
+    "gemini-4-carbon": {
+        "input": Decimal("4.00"),
+        "cached_input": Decimal("0.20"),
+        "cache_write_input": Decimal("0.375"),
+        "output": Decimal("20.00"),
+    },
+    "gemini-4-neon": {
+        "input": Decimal("3.00"),
+        "cached_input": Decimal("0.15"),
+        "cache_write_input": Decimal("0.0833333333333333"),
+        "output": Decimal("15.00"),
+    },
+    "gemini-4-hydrogen": {
+        "input": Decimal("1.50"),
+        "cached_input": Decimal("0.075"),
+        "cache_write_input": Decimal("0.0833333333333333"),
+        "output": Decimal("7.50"),
+    },
+    "gemini-3.8-flash": {
+        "input": Decimal("0.75"),
+        "cached_input": Decimal("0.075"),
+        "cache_write_input": Decimal("0.0416666666666667"),
+        "output": Decimal("3.75"),
+    },
+    "deepseek-v4.1-flash": {
+        "input": Decimal("0.30"),
+        "cached_input": Decimal("0.006"),
+        "cache_write_input": Decimal("0.30"),
+        "output": Decimal("1.20"),
+    },
+    "nemotron-3-ultra-free": {
+        "input": Decimal("0.50"),
         "cached_input": Decimal("0.10"),
-        "cache_write_input": Decimal("2.50"),
-        "output": Decimal("10.00"),
-        "cache_write_input_1h": Decimal("4.00"),
+        "cache_write_input": Decimal("0.50"),
+        "output": Decimal("2.20"),
     },
 }
 
@@ -209,26 +167,23 @@ USAGE_COST_USD_PER_1M_TOKEN_TYPE = STANDARD_USAGE_RATES
 # BEGIN GENERATED: usage-price-history
 from contextvars import ContextVar
 
-PRICE_VERSION = "4.5.0"
-PRICE_RECORDED_AT = "2026-11-19"
+PRICE_VERSION = "4.7.0"
+PRICE_RECORDED_AT = "2026-12-06"
 PRICE_CHECKED_AT = {
-    "gemini-4-argon": "2026-11-19",
-    "gemini-4-neon": "2026-11-19",
-    "gemini-4-hydrogen": "2026-11-19",
-    "gpt-6.2-astra": "2026-11-18",
-    "gpt-6.2-sol": "2026-11-18",
-    'claude-fable-5-1': "2026-10-28",
-    'deepseek-v4.1-flash': "2026-10-28",
-    'gpt-6-astra': "2026-10-28",
-    'gpt-6.1-sol': "2026-10-28",
-    'gpt-6.1-terra': "2026-10-28",
-    'gpt-6-luna': "2026-10-28",
-    'gemini-3.8-flash': "2026-10-28",
-    'muse-spark-1.3-contributor-free': "2026-10-28",
-    'nemotron-3-ultra-free': "2026-10-28",
-    'claude-opus-5-5': "2026-10-28",
-    'claude-haiku-5-5': "2026-10-28",
-    'claude-sonnet-5-5': "2026-10-28",
+    "gpt-6.2-astra": "2026-12-06",
+    "gpt-6.2-sol": "2026-12-06",
+    "gpt-6.1-terra": "2026-12-06",
+    "gpt-6-luna": "2026-12-06",
+    "claude-fable-5-2": "2026-12-06",
+    "claude-opus-5-5": "2026-12-06",
+    "claude-sonnet-5-5": "2026-12-06",
+    "claude-haiku-5-5": "2026-12-06",
+    "gemini-4-carbon": "2026-12-06",
+    "gemini-4-neon": "2026-12-06",
+    "gemini-4-hydrogen": "2026-12-06",
+    "gemini-3.8-flash": "2026-12-06",
+    "deepseek-v4.1-flash": "2026-12-06",
+    "nemotron-3-ultra-free": "2026-12-06",
 }
 PRICE_SOURCES = {
     "claude": "https://platform.claude.com/docs/en/about-claude/pricing",
@@ -236,11 +191,44 @@ PRICE_SOURCES = {
     "gemini": "https://ai.google.dev/gemini-api/docs/pricing",
     "deepseek": "https://api-docs.deepseek.com/quick_start/pricing/",
     "muse": "https://dev.meta.ai/docs/pricing-rate-limits/",
-    "nemotron": "https://openrouter.ai/nvidia/nemotron-3-ultra-550b-a55b",
+    "nemotron": "https://openrouter.ai/api/v1/models",
 }
 # 現在表から過去へ戻す差分。next_versionは直後の価格版を明示する。
 # changesは変更したtoken単価の旧値。削除モデルは全単価を残し、追加モデルは除外しない。
 PRICE_HISTORY = {
+    "4.5.0": {"recorded_at": "2026-11-19", "next_version": "4.7.0", "changes": {
+        "claude-fable-5-1": {
+            "input": Decimal("10.00"),
+            "cached_input": Decimal("0.25"),
+            "cache_write_input": Decimal("12.50"),
+            "output": Decimal("50.00"),
+            "cache_write_input_1h": Decimal("20.00"),
+        },
+        "gpt-6-astra": {
+            "input": Decimal("10.00"),
+            "cached_input": Decimal("1.00"),
+            "cache_write_input": Decimal("12.50"),
+            "output": Decimal("50.00"),
+        },
+        "gpt-6.1-sol": {
+            "input": Decimal("2.00"),
+            "cached_input": Decimal("0.10"),
+            "cache_write_input": Decimal("2.50"),
+            "output": Decimal("10.00"),
+        },
+        "gemini-4-argon": {
+            "input": Decimal("2.00"),
+            "cached_input": Decimal("0.10"),
+            "cache_write_input": Decimal("0.1875"),
+            "output": Decimal("10.00"),
+        },
+        "muse-spark-1.3-contributor-free": {
+            "input": Decimal("0.10"),
+            "cached_input": Decimal("0.002"),
+            "cache_write_input": Decimal("0.10"),
+            "output": Decimal("0.20"),
+        },
+    }},
     "4.4.0": {"recorded_at": "2026-11-18", "next_version": "4.5.0", "changes": {}},
     "4.2.0": {"recorded_at": "2026-10-27", "next_version": "4.4.0", "changes": {}},
     "3.12.0": {"recorded_at": "2026-10-25", "next_version": "4.2.0", "changes": {}},
@@ -1823,19 +1811,29 @@ def cache_hit_label(usage: dict) -> str:
     return f"Cache: {Decimal(cached) * 100 / Decimal(total):.1f}%"
 
 
+def _usage_model_breakdown(by_model: dict) -> str:
+    parts = [f"{model} {int(entry.get('total_tokens', 0)):,} tok · "
+             f"{_usage_cost_label(entry, 'cost_usd')} · {cache_hit_label(entry)}"
+             for model, entry in by_model.items()]
+    return f" ({'、'.join(parts)})" if parts else ""
+
+
+def _usage_total_label(usage: dict) -> str:
+    coverage = "（部分取得）" if usage.get("tokens_incomplete") else ""
+    return f"{int(usage.get('total_tokens', 0)):,} tok{coverage} · {_usage_cost_label(usage, 'total_cost_usd')}"
+
+
 def build_usage_section(usage: dict | None) -> str:
     if not usage:
         return "💰 **Usage (USD換算)**: N/A\n"
-    parts = [f"{model} {_usage_cost_label(entry, 'cost_usd')} · {cache_hit_label(entry)}" for model, entry in usage.get("by_model", {}).items()]
-    details = f" ({'、'.join(parts)})" if parts else ""
+    details = _usage_model_breakdown(usage.get("by_model", {}))
     scope = usage.get("scope")
     scope_line = ""
     if scope:
         scope_line = ("📊 **Usage集計範囲**: 親 " + f"{int(scope.get('parent_tokens', 0)):,} tok"
             + "・子 " + f"{int(scope.get('subagent_tokens', 0)):,} tok"
             + "（回答に紐付かない子 " + f"{int(scope.get('unattributed_subagent_tokens', 0)):,} tok）\n")
-    coverage = " · token部分取得" if usage.get("tokens_incomplete") else ""
-    return (f"💰 **Usage (USD換算)**: Total: {_usage_cost_label(usage, 'total_cost_usd')}{details} · {cache_hit_label(usage)}{coverage}\n"
+    return (f"💰 **Usage (USD換算)**: Total: {_usage_total_label(usage)}{details} · {cache_hit_label(usage)}\n"
             + scope_line + build_reported_cost_section(usage.get("reported_cost")))
 
 
@@ -1843,16 +1841,18 @@ def format_message_usage(usage: dict | None, subagent_usage: dict | None = None)
     if not usage:
         return ""
     warning = " ⚠︎ 272K+" if usage.get("long_context") else ""
-    coverage = "（部分取得）" if usage.get("tokens_incomplete") else ""
-    label = f"Usage: {int(usage.get('total_tokens', 0)):,} tok{coverage} · {_usage_cost_label(usage, 'total_cost_usd')}{warning}"
+    label = f"Usage: {_usage_total_label(usage)}{warning}"
+    by_model = usage.get("by_model", {})
+    if len(by_model) > 1:
+        label += _usage_model_breakdown(by_model)
+    label += " · " + cache_hit_label(usage)
+    if subagent_usage:
+        children = _usage_model_breakdown(subagent_usage.get("by_model", {}))
+        if children:
+            label += " · 子エージェント分" + children
     if usage.get("reported_cost"):
         label += " · 取得コスト: " + reported_cost_label(usage["reported_cost"])
-    if subagent_usage:
-        parts = [f"{model} {int(entry.get('total_tokens', 0)):,} tok・{_usage_cost_label(entry, 'cost_usd')}"
-                 for model, entry in sorted(subagent_usage.get("by_model", {}).items())]
-        if parts:
-            label += f" ({'、'.join(parts)})"
-    return label + " · " + cache_hit_label(usage)
+    return label
 
 
 def _merge_usage_summaries(first: dict | None, second: dict | None) -> dict | None:
@@ -2112,7 +2112,7 @@ def build_quota_section(first: dict | None, last: dict | None) -> str:
             parts.append(f"{label}: {initial:.1f}% ➔ {final:.1f}%")
         else:
             parts.append(f"{label}: {(final if final is not None else initial):.1f}%")
-    return "📊 **Quota**:\n- **Claude**: " + " / ".join(parts) + "\n" if parts else ""
+    return "📊 **Quota**:\n- **Claude**: " + " / ".join(parts) + "\n" if parts else "📊 **Quota**: N/A\n"
 
 
 @session_locked("session_id", observe=False)
@@ -2193,6 +2193,7 @@ def _normalize_usage_model(model: object) -> str:
     if "/" in name:
         name = name.rsplit("/", 1)[-1]
     aliases = {
+        "claude-fable-5.2": "claude-fable-5-2",
         "claude-fable-5.1": "claude-fable-5-1",
         "deepseek-flash": "deepseek-v4.1-flash",
         "deepseek-v4-1-flash": "deepseek-v4.1-flash",
@@ -2486,7 +2487,7 @@ def create_md_file(session_id: str, cwd: str, start_dt: datetime, title: str | N
     fm = build_frontmatter(session_id, cwd, start_dt, title=title, source=source, tags=tags,
         usage=usage, initial_quota=initial_quota, final_quota=final_quota)
     quota = build_quota_section(initial_quota, final_quota)
-    content = fm + (quota + "\n" if quota else "") + build_usage_section(usage) + "\n<!-- last_line: 0 -->\n\n"
+    content = fm + quota + "\n" + build_usage_section(usage) + "\n<!-- last_line: 0 -->\n\n"
     atomic_write_md(path, content)
     return path
 
@@ -2778,17 +2779,20 @@ def update_markdown_metadata(
     if updated is None:
         return content
     new_fm_lines, body_text = updated
-    if initial_quota or final_quota:
+    body_text, conversation = split_cost_preamble(body_text)
+    quota_pattern = r"(?m)^📊 \*\*Quota\*\*:(?:[ \t]*N/A)?\n(?:- \*\*Claude\*\*:[^\n]*\n)?"
+    existing_quota = re.search(quota_pattern, body_text)
+    if initial_quota or final_quota or existing_quota is None:
         section = build_quota_section(initial_quota, final_quota)
-        body_text = re.sub(r"(?m)^📊 \*\*Quota\*\*:\n- \*\*Claude\*\*:.*\n(?:\n)?", "", body_text, count=1)
-        body_text = section + "\n" + body_text.lstrip("\n")
+    else:
+        section = existing_quota[0]
+    body_text = re.sub(quota_pattern, "", body_text, count=1).lstrip("\n")
     if usage is not None:
-        section = build_usage_section(usage)
-        body_text, conversation = split_cost_preamble(body_text)
         body_text = re.sub(r"(?m)^💵 \*\*取得コスト \(CLI報告値\)\*\*:.*\n", "", body_text, count=1)
         body_text = re.sub(r"(?m)^📊 \*\*Usage集計範囲\*\*:.*\n(?:\n)?", "", body_text, count=1)
         body_text = re.sub(r"(?m)^(?:📈 \*\*Usage\*\*|💰 \*\*Usage \((?:API|USD)換算\)\*\*):.*\n(?:\n)?", "", body_text, count=1)
-        body_text = section + "\n" + body_text.lstrip("\n") + conversation
+        body_text = build_usage_section(usage) + "\n" + body_text.lstrip("\n")
+    body_text = section + "\n" + body_text + conversation
     body_text = re.sub(
         r"<!--\s*last_line:.*?-->",
         f"<!-- last_line: {last_line} -->",

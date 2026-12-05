@@ -200,7 +200,7 @@ class TestIntegration(unittest.TestCase):
 
         write_rows(parent, [
             {"type": "session_meta", "payload": {"id": session_id}},
-            {"type": "turn_context", "payload": {"turn_id": "turn-1", "model": "gpt-6.1-sol"}},
+            {"type": "turn_context", "payload": {"turn_id": "turn-1", "model": "gpt-6.2-sol"}},
             {"type": "event_msg", "payload": {"type": "user_message", "message": "Question"}},
             {"type": "event_msg", "payload": {"type": "agent_message", "message": "Answer"}},
             usage(100),
@@ -237,7 +237,9 @@ class TestIntegration(unittest.TestCase):
         self.assertIn("total_tokens: 250", first)
         self.assertIn('"gpt-6-luna":', first)
         self.assertIn(
-            "Usage: 250 tok · $0.000215 (gpt-6-luna 150 tok・$0.000015)", first,
+            "Usage: 250 tok · $0.000215 (gpt-6.2-sol 100 tok · $0.0002 · Cache: 0.0%、"
+            "gpt-6-luna 150 tok · $0.000015 · Cache: 0.0%) · Cache: 0.0% · 子エージェント分 "
+            "(gpt-6-luna 150 tok · $0.000015 · Cache: 0.0%)", first,
         )
         self.assertNotIn("total_tokens: 999999", first)
 
@@ -247,7 +249,7 @@ class TestIntegration(unittest.TestCase):
         second = output.read_text(encoding="utf-8")
         self.assertIn("total_tokens: 300", second)
         self.assertEqual(
-            second.count("Usage: 300 tok · $0.000220 (gpt-6-luna 200 tok・$0.000020)"), 1,
+            second.count("子エージェント分 (gpt-6-luna 200 tok · $0.000020 · Cache: 0.0%)"), 1,
         )
         codex_save.handle_stop_event(hook_input)
         self.assertEqual(output.read_text(encoding="utf-8"), second)
@@ -255,7 +257,7 @@ class TestIntegration(unittest.TestCase):
         codex_save.state_path(session_id).unlink()
         codex_save.handle_stop_event(hook_input)
         recovered = output.read_text(encoding="utf-8")
-        self.assertEqual(recovered.count("gpt-6-luna 200 tok・$0.000020"), 1)
+        self.assertEqual(recovered.count("子エージェント分 (gpt-6-luna 200 tok · $0.000020 · Cache: 0.0%)"), 1)
         self.assertEqual(recovered.count("Answer"), 1)
 
     def test_codex_subagent_usage_follows_parent_root_turn(self):
@@ -298,8 +300,8 @@ class TestIntegration(unittest.TestCase):
         output = Path(codex_save.load_state(session_id)["output_path"])
         content = output.read_text(encoding="utf-8")
         self.assertIn("total_tokens: 75", content)
-        self.assertEqual(content.count("gpt-6-luna 30 tok・$0.000003"), 1)
-        self.assertEqual(content.count("gpt-6-luna 40 tok・$0.000004"), 1)
+        self.assertEqual(content.count("子エージェント分 (gpt-6-luna 30 tok · $0.000003 · Cache: 0.0%)"), 1)
+        self.assertEqual(content.count("子エージェント分 (gpt-6-luna 40 tok · $0.000004 · Cache: 0.0%)"), 1)
         self.assertNotIn("gpt-6-luna 5 tok", content)
         self.assertLess(content.index("A1 interim"), content.index("gpt-6-luna 30 tok"))
         self.assertLess(content.index("gpt-6-luna 30 tok"), content.index("A1 final"))

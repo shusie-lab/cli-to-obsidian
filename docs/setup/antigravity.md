@@ -3,6 +3,7 @@
 Antigravityの会話をObsidian保管庫へ保存する手順です。
 
 Antigravity CLIおよびAntigravityアプリのStop hookから会話履歴を保存します。
+Antigravityがブラウザ操作用の子セッションとして記録した会話は、自動保存の対象から除外します。
 回答見出しには応答ログのモデル名を優先して表示します。
 会話ログにtoken数がある場合は、入力・キャッシュ読込・出力を記録し、登録済みモデルを標準API単価でUSD参考換算します。
 quotaは、公式の読み取り専用コマンド `agy --output-format json --print='/quota'`
@@ -42,6 +43,12 @@ cp "$HOME/Downloads/agy_save.py" ~/.gemini/agy-obsidian/scripts/agy_save.py
   }
 }
 ```
+
+## raspi4でPiからagyを起動する場合
+
+Piの `pi-antigravity-thin-client` 経由で `agy` を呼び出す構成では、Pi用の起動ラッパーから `AGY_OBSIDIAN_SKIP_SAVE=1` を `agy` とそのStop hookに引き継がせます。Stop hookは `{}` を返して会話保存をスキップし、[Piの保存設定](pi.md)で `pi_save.py` が会話を記録します。
+
+この環境変数はPi用ラッパーで起動するプロセスに限定します。環境変数が未設定か値が `1` 以外なら、`agy_save.py` は通常どおり保存します。
 
 ## 次に確認すること
 

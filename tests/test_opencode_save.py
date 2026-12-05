@@ -201,11 +201,11 @@ class TestOpenCodeSave(unittest.TestCase):
 
     def test_contributor_free_usage_is_estimated_in_usd(self):
         payload = {
-            "session_id": "ses_muse_spark_cost",
+            "session_id": "ses_nemotron_free_cost",
             "cwd": "/tmp/example",
             "messages": [
                 {"info": {"id": "u1", "role": "user"}, "parts": [{"type": "text", "text": "質問"}]},
-                {"info": {"id": "a1", "role": "assistant", "modelID": "muse-spark-1.3-contributor-free",
+                {"info": {"id": "a1", "role": "assistant", "modelID": "nemotron-3-ultra-free",
                           "cost": 0,
                           "tokens": {"input": 1000000, "output": 1000000, "reasoning": 0,
                                      "cache": {"read": 0, "write": 0}}},
@@ -214,11 +214,12 @@ class TestOpenCodeSave(unittest.TestCase):
         }
         path = opencode_save.handle_payload(payload)
         content = path.read_text(encoding="utf-8")
-        self.assertIn("total_cost_usd: 0.3", content)
-        self.assertIn("cost_usd: 0.3", content)
+        self.assertIn("total_cost_usd: 2.7", content)
+        self.assertIn("cost_usd: 2.7", content)
         self.assertIn("Usage: 2,000,000 tok", content)
         self.assertIn(
-            "💰 **Usage (USD換算)**: Total: $0.3 (muse-spark-1.3-contributor-free $0.3 · Cache: 0.0%)", content
+            "💰 **Usage (USD換算)**: Total: 2,000,000 tok · $2.7 "
+            "(nemotron-3-ultra-free 2,000,000 tok · $2.7 · Cache: 0.0%)", content
         )
         self.assertLess(content.index("💰 **Usage (USD換算)**:"), content.index("# 質問"))
 
@@ -240,16 +241,16 @@ class TestOpenCodeSave(unittest.TestCase):
 
     def test_usage_cost_sum_keeps_decimal_precision(self):
         payload = {
-            "session_id": "ses_muse_spark_decimal_cost",
+            "session_id": "ses_nemotron_decimal_cost",
             "cwd": "/tmp/example",
             "messages": [
                 {"info": {"id": "u1", "role": "user"}, "parts": [{"type": "text", "text": "質問"}]},
-                {"info": {"id": "a1", "role": "assistant", "modelID": "muse-spark-1.3-contributor-free",
+                {"info": {"id": "a1", "role": "assistant", "modelID": "nemotron-3-ultra-free",
                           "cost": 0,
                           "tokens": {"input": 1000000, "output": 0, "reasoning": 0,
                                      "cache": {"read": 0, "write": 0}}},
                  "parts": [{"type": "text", "text": "前半"}]},
-                {"info": {"id": "a2", "role": "assistant", "modelID": "muse-spark-1.3-contributor-free",
+                {"info": {"id": "a2", "role": "assistant", "modelID": "nemotron-3-ultra-free",
                           "cost": 0,
                           "tokens": {"input": 0, "output": 1000000, "reasoning": 0,
                                      "cache": {"read": 0, "write": 0}}},
@@ -258,25 +259,27 @@ class TestOpenCodeSave(unittest.TestCase):
         }
         path = opencode_save.handle_payload(payload)
         content = path.read_text(encoding="utf-8")
-        self.assertIn("total_cost_usd: 0.3", content)
-        self.assertIn("cost_usd: 0.3", content)
-        self.assertIn("Usage: 2,000,000 tok · $0.3", content)
+        self.assertIn("total_cost_usd: 2.7", content)
+        self.assertIn("cost_usd: 2.7", content)
+        self.assertIn("Usage: 2,000,000 tok · $2.7", content)
         state = opencode_save.load_state(payload["session_id"])
-        self.assertEqual(state["usage_records"]["a1"]["usage"]["cost_usd"], "0.1")
-        self.assertEqual(state["usage_records"]["a2"]["usage"]["cost_usd"], "0.2")
+        self.assertEqual(state["usage_records"]["a1"]["usage"]["cost_usd"], "0.5")
+        self.assertEqual(state["usage_records"]["a2"]["usage"]["cost_usd"], "2.2")
 
-    def test_body_usage_summary_shows_only_usd_and_unknown_models(self):
+    def test_body_usage_summary_shows_tokens_and_unknown_models(self):
         usage = {
+            "total_tokens": 50,
             "total_cost_usd": opencode_save.Decimal("0.25"),
             "cost_incomplete": True,
             "by_model": {
-                "priced-model": {"cost_usd": opencode_save.Decimal("0.25")},
-                "unknown-model": {"cost_unavailable": True},
+                "priced-model": {"total_tokens": 30, "cost_usd": opencode_save.Decimal("0.25")},
+                "unknown-model": {"total_tokens": 20, "cost_unavailable": True},
             },
         }
         self.assertEqual(
             opencode_save.build_usage_section(usage),
-            "💰 **Usage (USD換算)**: Total: $0.25（部分換算） (priced-model $0.25 · Cache: N/A、unknown-model 換算不可 · Cache: N/A) · Cache: N/A\n",
+            "💰 **Usage (USD換算)**: Total: 50 tok · $0.25（部分換算） "
+            "(priced-model 30 tok · $0.25 · Cache: N/A、unknown-model 20 tok · 換算不可 · Cache: N/A) · Cache: N/A\n",
         )
 
     def test_openrouter_balance_is_not_fetched_and_native_tokens_are_saved(self):

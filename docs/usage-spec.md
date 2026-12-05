@@ -45,16 +45,16 @@ OpenCodeはassistantの`cost`、Piは`usage.cost.total`、ClaudeはstatusLineの
 
 | 系列 | 登録モデル |
 | --- | --- |
-| GPT | GPT-6.2 Astra、GPT-6.2 Sol、GPT-6 Astra、GPT-6.1 Sol、GPT-6.1 Terra、GPT-6 Luna |
-| Claude | Fable 5.1、Opus 5.5、Sonnet 5.5、Haiku 5.5 |
-| Gemini | Gemini 4 Argon、Gemini 4 Neon、Gemini 4 Hydrogen、Gemini 3.8 Flash |
+| GPT | GPT-6.2 Astra、GPT-6.2 Sol、GPT-6.1 Terra、GPT-6 Luna |
+| Claude | Fable 5.2、Opus 5.5、Sonnet 5.5、Haiku 5.5 |
+| Gemini | Gemini 4 Carbon、Gemini 4 Neon、Gemini 4 Hydrogen、Gemini 3.8 Flash |
 | DeepSeek | DeepSeek V4.1 Flash（`deepseek-flash`も対応） |
-| その他 | Muse Spark 1.3 Contributor、Nemotron 3 Ultra |
+| その他 | Nemotron 3 Ultra |
 
 - GPTの272K超入力: Codexは先頭の`APPLY_LONG_CONTEXT_PRICING = False`で倍率なしです。`True`にするとリクエスト単位で入力・キャッシュ系2倍、出力1.5倍となり、対象回答に`⚠︎ 272K+`を表示します。Claude・OpenCode・Piの既定は`True`です。CLI報告コストには掛けません。
 - Claude: cache writeの5分・1時間を区別します。Haiku 5.5は1リクエストの入力総数が10万token超の場合に全種別5倍、Opus 5.5・Sonnet 5.5は20万token超でも標準単価です。Fast・地域・TTL等の価格条件を確定できない場合は換算を省略します。
 - DeepSeek: 登録済みピーク単価を固定で使用し、時刻によるオフピーク切り替えは行いません。
-- Geminiの参考単価は、Gemini 4 Argonが2026年11月末まで、Gemini 3.8 Flashが2026年末までのStandard割引価格、Gemini 4 Neon・Gemini 4 HydrogenがStandard単価です。日付付きIDは`gemini-4-argon-20261013`・`gemini-4-neon-20261118`・`gemini-4-hydrogen-20261112`に対応します。cache writeはOpenRouter掲載のtoken単価を使い、Googleの時間単位の保管料は加算しません。
+- Geminiの参考単価は、Gemini 3.8 Flashが2026年末までのStandard割引価格、Gemini 4 Carbon・Gemini 4 Neon・Gemini 4 HydrogenがStandard単価です。日付付きIDは`gemini-4-neon-20261118`・`gemini-4-hydrogen-20261112`（過去版履歴の`gemini-4-argon-20261013`も維持）に対応します。cache writeはOpenRouter掲載のtoken単価を使い、Googleの時間単位の保管料は加算しません。
 - Batch・Flex・Priority・ツール料金などは参考換算に含めません。単価は自動更新しません。
 
 収録単価・価格版・確認日・出典は、[check_usage_prices.py](../check_usage_prices.py)・[rebuild_session.py](../rebuild_session.py)・[claude_save.py](../claude_save.py)を同じディレクトリへ置き、次で確認できます。
@@ -63,7 +63,9 @@ OpenCodeはassistantの`cost`、Piは`usage.cost.total`、ClaudeはstatusLineの
 /usr/bin/python3 check_usage_prices.py
 ```
 
-Usageには全体・モデル別・回答別の`Cache: xx.x%`（キャッシュ入力token ÷ 全入力token）も表示します。入力が0または割合を算出できない場合は`Cache: N/A`と表示します。
+冒頭のUsageにはセッション合計と括弧内のモデル別集計、各回答のUsageには回答合計と、複数モデルを使用した場合のモデル別集計を表示します。共通の表記は `tok · 参考USD額 · Cache` です。回答合計に含まれる子エージェントの利用量は `子エージェント分` に続けて表示します。セッションのUsageが未取得の場合、冒頭は `Usage (USD換算): N/A` と表示します。
+
+`Cache: xx.x%` はキャッシュ入力token ÷ 全入力tokenです。入力が0または割合を算出できない場合は`Cache: N/A`と表示します。
 
 ノートには`usage.price_version`・`price_recorded_at`・`price_checked_at`・`price_sources`・`price_effective_from`も保存します。価格版はsaverの機能バージョンと独立しています。過去版は単価の変更点と削除モデルの単価を保持し、当時未登録だったモデルも後の版で登録された単価で換算します。確認日がないモデルや適用開始日が不明な値はnullです。価格設定を変えた後の通常保存では、そのセッションの累計・既存回答Usageを現在の設定で再計算します。
 
@@ -78,7 +80,7 @@ Antigravityは新しい発言の保存時に`/quota`を呼び出します。本�
 - **Gemini**: W: 90.0% ➔ 80.0% (First 2026-11-19 23:05 · Latest 2026-11-20 00:20 JST)
 ```
 
-quotaはアカウント全体の残量です。差分を会話の消費量とは扱わず、回答別の差分も表示しません。未提供の枠は省略し、会話保存は続けます。ClaudeのstatusLineはquotaがなくてもコストがあれば表示し、どちらもなければ空表示です。新形式の保存時に旧`quota`・`quota_claude`の数値形式を置換します。
+quotaはアカウント全体の残量です。差分を会話の消費量とは扱わず、回答別の差分も表示しません。取得できた枠を `W`、`5h` などのラベルで表示し、取得できた枠がなければ `Quota: N/A` と表示します。ClaudeのstatusLineはquotaがなくてもコストがあれば表示し、どちらもなければ空表示です。新形式の保存時に旧`quota`・`quota_claude`の数値形式を置換します。
 
 ## 回答所要時間
 
@@ -112,7 +114,7 @@ tags:
 message_count: 2
 usage:
   cost_basis: "reference"
-  price_version: "4.2.0"
+  price_version: "4.7.0"
   input_tokens: 120000
   cached_input_tokens: 100000
   cache_write_input_tokens: 0
@@ -121,12 +123,12 @@ usage:
   total_tokens: 128000
   total_cost_usd: 0.13
   by_model:
-    "gpt-6.1-sol":
+    "gpt-6.2-sol":
       total_tokens: 128000
       cost_usd: 0.13
 ---
 
-💰 **Usage (USD換算)**: Total: $0.13 (gpt-6.1-sol $0.13)
+💰 **Usage (USD換算)**: Total: 128,000 tok · $0.13 (gpt-6.2-sol 128,000 tok · $0.13 · Cache: 83.3%) · Cache: 83.3%
 
 <!-- last_line: 11 -->
 
@@ -137,7 +139,7 @@ usage:
 > このコードのバグを直してください。
 
 > [!NOTE] Codex
-> <small>🤖 gpt-6.1-sol-medium</small>
+> <small>🤖 gpt-6.2-sol-medium</small>
 
 問題を確認しました。原因は...
 ```

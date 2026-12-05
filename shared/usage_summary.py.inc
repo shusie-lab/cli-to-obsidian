@@ -236,19 +236,29 @@ def cache_hit_label(usage: dict) -> str:
     return f"Cache: {Decimal(cached) * 100 / Decimal(total):.1f}%"
 
 
+def _usage_model_breakdown(by_model: dict) -> str:
+    parts = [f"{model} {int(entry.get('total_tokens', 0)):,} tok · "
+             f"{_usage_cost_label(entry, 'cost_usd')} · {cache_hit_label(entry)}"
+             for model, entry in by_model.items()]
+    return f" ({'、'.join(parts)})" if parts else ""
+
+
+def _usage_total_label(usage: dict) -> str:
+    coverage = "（部分取得）" if usage.get("tokens_incomplete") else ""
+    return f"{int(usage.get('total_tokens', 0)):,} tok{coverage} · {_usage_cost_label(usage, 'total_cost_usd')}"
+
+
 def build_usage_section(usage: dict | None) -> str:
     if not usage:
         return "💰 **Usage (USD換算)**: N/A\n"
-    parts = [f"{model} {_usage_cost_label(entry, 'cost_usd')} · {cache_hit_label(entry)}" for model, entry in usage.get("by_model", {}).items()]
-    details = f" ({'、'.join(parts)})" if parts else ""
+    details = _usage_model_breakdown(usage.get("by_model", {}))
     scope = usage.get("scope")
     scope_line = ""
     if scope:
         scope_line = ("📊 **Usage集計範囲**: 親 " + f"{int(scope.get('parent_tokens', 0)):,} tok"
             + "・子 " + f"{int(scope.get('subagent_tokens', 0)):,} tok"
             + "（回答に紐付かない子 " + f"{int(scope.get('unattributed_subagent_tokens', 0)):,} tok）\n")
-    coverage = " · token部分取得" if usage.get("tokens_incomplete") else ""
-    return (f"💰 **Usage (USD換算)**: Total: {_usage_cost_label(usage, 'total_cost_usd')}{details} · {cache_hit_label(usage)}{coverage}\n"
+    return (f"💰 **Usage (USD換算)**: Total: {_usage_total_label(usage)}{details} · {cache_hit_label(usage)}\n"
             + scope_line + build_reported_cost_section(usage.get("reported_cost")))
 
 
@@ -256,16 +266,18 @@ def format_message_usage(usage: dict | None, subagent_usage: dict | None = None)
     if not usage:
         return ""
     warning = " ⚠︎ 272K+" if usage.get("long_context") else ""
-    coverage = "（部分取得）" if usage.get("tokens_incomplete") else ""
-    label = f"Usage: {int(usage.get('total_tokens', 0)):,} tok{coverage} · {_usage_cost_label(usage, 'total_cost_usd')}{warning}"
+    label = f"Usage: {_usage_total_label(usage)}{warning}"
+    by_model = usage.get("by_model", {})
+    if len(by_model) > 1:
+        label += _usage_model_breakdown(by_model)
+    label += " · " + cache_hit_label(usage)
+    if subagent_usage:
+        children = _usage_model_breakdown(subagent_usage.get("by_model", {}))
+        if children:
+            label += " · 子エージェント分" + children
     if usage.get("reported_cost"):
         label += " · 取得コスト: " + reported_cost_label(usage["reported_cost"])
-    if subagent_usage:
-        parts = [f"{model} {int(entry.get('total_tokens', 0)):,} tok・{_usage_cost_label(entry, 'cost_usd')}"
-                 for model, entry in sorted(subagent_usage.get("by_model", {}).items())]
-        if parts:
-            label += f" ({'、'.join(parts)})"
-    return label + " · " + cache_hit_label(usage)
+    return label
 
 
 def _merge_usage_summaries(first: dict | None, second: dict | None) -> dict | None:

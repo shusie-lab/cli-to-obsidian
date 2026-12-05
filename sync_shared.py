@@ -30,7 +30,7 @@ BLOCK_TARGETS = {
     "frontmatter-update": ("agy_save.py", "claude_save.py", "codex_save.py"),
     "atomic-markdown-write": ("agy_save.py", "claude_save.py", "codex_save.py"),
     "line-cursor": ("claude_save.py", "codex_save.py"),
-    "incremental-main": ("agy_save.py", "claude_save.py", "codex_save.py"),
+    "incremental-main": ("claude_save.py", "codex_save.py"),
     "utilities": ("agy_save.py", "claude_save.py", "codex_save.py", "opencode_save.py", "pi_save.py"),
     "logging-setup": ("agy_save.py", "claude_save.py", "codex_save.py", "opencode_save.py", "pi_save.py"),
     "usage-prices": ("agy_save.py", "claude_save.py", "codex_save.py", "opencode_save.py", "pi_save.py"),
