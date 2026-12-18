@@ -3,7 +3,7 @@ from __future__ import annotations
 
 """OpenCode プラグインから渡された会話を Obsidian に保存する。"""
 
-__version__ = "4.7.0"
+__version__ = "4.9.0"
 
 import argparse
 import sys
@@ -52,9 +52,18 @@ APPLY_LONG_CONTEXT_PRICING = True
 #     Gemini 3.8 Flash は2026年末までのStandard割引価格。
 # - DeepSeek: https://api-docs.deepseek.com/quick_start/pricing/
 #     Peak単価を使用。自動キャッシュ書込分はcache missの入力単価で換算。
-# - OpenRouter (Gemini cache write / Nemotron): https://openrouter.ai/api/v1/models
-#     Geminiのcache writeはOpenRouter Standardのtoken単価、NemotronはDeepInfra通常単価。
+# - OpenRouter (Gemini cache write): https://openrouter.ai/api/v1/models
+#     Gemini 4系 / 3.8 のcache writeはOpenRouter Standardのtoken単価。
+#     Gemini Helium はExplicit Caching非対応のため cache_write_input=None（書込0時のみ換算）。
+# - Meta (Muse): https://dev.meta.ai/docs/pricing-rate-limits/
+#     Standard単価。cache write単価は未掲載のため None（書込0時のみ換算）。
 STANDARD_USAGE_RATES = {
+    "gpt-6.3-astra": {
+        "input": Decimal("8.00"),
+        "cached_input": Decimal("0.40"),
+        "cache_write_input": Decimal("10.00"),
+        "output": Decimal("40.00"),
+    },
     "gpt-6.2-astra": {
         "input": Decimal("8.00"),
         "cached_input": Decimal("0.40"),
@@ -107,6 +116,12 @@ STANDARD_USAGE_RATES = {
         "output": Decimal("0.50"),
         "cache_write_input_1h": Decimal("0.20"),
     },
+    "gemini-helium": {
+        "input": Decimal("1.50"),
+        "cached_input": Decimal("0.075"),
+        "cache_write_input": None,
+        "output": Decimal("7.50"),
+    },
     "gemini-4-carbon": {
         "input": Decimal("4.00"),
         "cached_input": Decimal("0.20"),
@@ -137,11 +152,11 @@ STANDARD_USAGE_RATES = {
         "cache_write_input": Decimal("0.30"),
         "output": Decimal("1.20"),
     },
-    "nemotron-3-ultra-free": {
-        "input": Decimal("0.50"),
-        "cached_input": Decimal("0.10"),
-        "cache_write_input": Decimal("0.50"),
-        "output": Decimal("2.20"),
+    "muse-ember-1.1": {
+        "input": Decimal("0.07"),
+        "cached_input": Decimal("0.002"),
+        "cache_write_input": None,
+        "output": Decimal("0.35"),
     },
 }
 
@@ -152,9 +167,10 @@ USAGE_COST_USD_PER_1M_TOKEN_TYPE = STANDARD_USAGE_RATES
 # BEGIN GENERATED: usage-price-history
 from contextvars import ContextVar
 
-PRICE_VERSION = "4.7.0"
-PRICE_RECORDED_AT = "2026-12-06"
+PRICE_VERSION = "4.9.0"
+PRICE_RECORDED_AT = "2026-12-19"
 PRICE_CHECKED_AT = {
+    "gpt-6.3-astra": "2026-12-19",
     "gpt-6.2-astra": "2026-12-06",
     "gpt-6.2-sol": "2026-12-06",
     "gpt-6.1-terra": "2026-12-06",
@@ -163,12 +179,13 @@ PRICE_CHECKED_AT = {
     "claude-opus-5-5": "2026-12-06",
     "claude-sonnet-5-5": "2026-12-06",
     "claude-haiku-5-5": "2026-12-06",
+    "gemini-helium": "2026-12-19",
     "gemini-4-carbon": "2026-12-06",
     "gemini-4-neon": "2026-12-06",
     "gemini-4-hydrogen": "2026-12-06",
     "gemini-3.8-flash": "2026-12-06",
     "deepseek-v4.1-flash": "2026-12-06",
-    "nemotron-3-ultra-free": "2026-12-06",
+    "muse-ember-1.1": "2026-12-19",
 }
 PRICE_SOURCES = {
     "claude": "https://platform.claude.com/docs/en/about-claude/pricing",
@@ -181,6 +198,14 @@ PRICE_SOURCES = {
 # 現在表から過去へ戻す差分。next_versionは直後の価格版を明示する。
 # changesは変更したtoken単価の旧値。削除モデルは全単価を残し、追加モデルは除外しない。
 PRICE_HISTORY = {
+    "4.7.0": {"recorded_at": "2026-12-06", "next_version": "4.9.0", "changes": {
+        "nemotron-3-ultra-free": {
+            "input": Decimal("0.50"),
+            "cached_input": Decimal("0.10"),
+            "cache_write_input": Decimal("0.50"),
+            "output": Decimal("2.20"),
+        },
+    }},
     "4.5.0": {"recorded_at": "2026-11-19", "next_version": "4.7.0", "changes": {
         "claude-fable-5-1": {
             "input": Decimal("10.00"),
@@ -1114,9 +1139,13 @@ def calculate_usage_cost(rates: dict, usage: dict, *, input_multiplier=1, output
         fresh = total_input - cached - written
         if fresh < 0:
             return None
+        cache_write_rate = rates["cache_write_input"]
+        if written > 0 and cache_write_rate is None:
+            return None
+        cache_write_cost = Decimal(written) * cache_write_rate if written > 0 else Decimal(0)
         return ((
             (Decimal(fresh) * rates["input"] + Decimal(cached) * rates["cached_input"]
-             + Decimal(written) * rates["cache_write_input"]) * Decimal(str(input_multiplier))
+             + cache_write_cost) * Decimal(str(input_multiplier))
             + Decimal(output) * rates["output"] * Decimal(str(output_multiplier))
         ) / Decimal(1_000_000)).normalize()
     except (ArithmeticError, KeyError, TypeError, ValueError):

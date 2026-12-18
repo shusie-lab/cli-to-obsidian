@@ -3,7 +3,7 @@
 Antigravityの会話をObsidian保管庫へ保存する手順です。
 
 Antigravity CLIおよびAntigravityアプリのStop hookから会話履歴を保存します。
-Antigravityがブラウザ操作用の子セッションとして記録した会話は、自動保存の対象から除外します。
+Antigravityが親セッションから起動したサブエージェント（子セッション）は独立した会話ノートとしては自動保存せず、そのトークン利用量を親セッションのUsageへ合算します。
 回答見出しには応答ログのモデル名を優先して表示します。
 会話ログにtoken数がある場合は、入力・キャッシュ読込・出力を記録し、登録済みモデルを標準API単価でUSD参考換算します。
 quotaは、公式の読み取り専用コマンド `agy --output-format json --print='/quota'`

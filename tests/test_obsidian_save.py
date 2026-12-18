@@ -1044,7 +1044,11 @@ Response text
         self.assertIs(claude_save.USAGE_COST_USD_PER_1M_TOKEN_TYPE, claude_save.STANDARD_USAGE_RATES)
         for rates in claude_save.USAGE_COST_USD_PER_1M_TOKEN_TYPE.values():
             self.assertTrue({"input", "cached_input", "cache_write_input", "output"} <= set(rates))
-            self.assertTrue(all(isinstance(rate, claude_save.Decimal) for rate in rates.values()))
+            for field, rate in rates.items():
+                if field == "cache_write_input":
+                    self.assertTrue(rate is None or isinstance(rate, claude_save.Decimal))
+                else:
+                    self.assertIsInstance(rate, claude_save.Decimal)
         raw = {"input_tokens": 100, "output_tokens": 10}
         self.assertNotIn("cost_usd", claude_save._claude_usage_record(
             {"model": "claude-sonnet-4-6", "usage": raw}))
@@ -1075,27 +1079,29 @@ Response text
                 self.assertEqual(usage["cost_usd"], claude_save.Decimal("0.000395"))
                 self.assertEqual(usage["total_tokens"], 190)
         model = "nvidia/nemotron-3-ultra-550b-a55b:free"
-        usage = claude_save._claude_usage_record({"model": model, "usage": raw})
-        # 100*0.5 + 50*0.1 + 30*0.5 + 10*2.2
-        self.assertEqual(usage["cost_usd"], claude_save.Decimal("0.000092"))
-        for alias in ("nemotron-3-ultra-550b-a55b:free", "nemotron-3-ultra-free",
-                      "nvidia/nemotron-3-ultra-free"):
-            with self.subTest(alias=alias):
-                self.assertEqual(claude_save._claude_usage_record(
-                    {"model": alias, "usage": raw})["cost_usd"], usage["cost_usd"])
-                self.assertEqual(claude_save._normalize_usage_model(alias),
-                                 opencode_save._normalize_usage_model(alias))
-                self.assertEqual(opencode_save._usage_cost(alias, usage), usage["cost_usd"])
-        # Anthropic用のTTL情報はNemotronの書き込み単価に影響しない。
-        without_ttl = dict(raw)
-        without_ttl.pop("cache_creation")
-        self.assertEqual(claude_save._claude_usage_record(
-            {"model": model, "usage": without_ttl})["cost_usd"], usage["cost_usd"])
+        with claude_save.usage_price_version("4.7.0"), opencode_save.usage_price_version("4.7.0"):
+            usage = claude_save._claude_usage_record({"model": model, "usage": raw})
+            # 100*0.5 + 50*0.1 + 30*0.5 + 10*2.2
+            self.assertEqual(usage["cost_usd"], claude_save.Decimal("0.000092"))
+            for alias in ("nemotron-3-ultra-550b-a55b:free", "nemotron-3-ultra-free",
+                          "nvidia/nemotron-3-ultra-free"):
+                with self.subTest(alias=alias):
+                    self.assertEqual(claude_save._claude_usage_record(
+                        {"model": alias, "usage": raw})["cost_usd"], usage["cost_usd"])
+                    self.assertEqual(claude_save._normalize_usage_model(alias),
+                                     opencode_save._normalize_usage_model(alias))
+                    self.assertEqual(opencode_save._usage_cost(alias, usage), usage["cost_usd"])
+            # Anthropic用のTTL情報はNemotronの書き込み単価に影響しない。
+            without_ttl = dict(raw)
+            without_ttl.pop("cache_creation")
+            self.assertEqual(claude_save._claude_usage_record(
+                {"model": model, "usage": without_ttl})["cost_usd"], usage["cost_usd"])
         transcript = self.test_dir / "openrouter-claude.jsonl"
         rows = [{"type": "assistant", "message": {"id": str(i), "model": m, "usage": raw}}
                 for i, m in enumerate(("anthropic/claude-sonnet-5.5", model))]
         transcript.write_text("".join(json.dumps(r) + "\n" for r in rows), encoding="utf-8")
-        summary = claude_save.retrieve_usage(transcript)
+        with claude_save.usage_price_version("4.7.0"):
+            summary = claude_save.retrieve_usage(transcript)
         self.assertEqual(summary["total_cost_usd"], claude_save.Decimal("0.000487"))
         self.assertIn("total_cost_usd: 0.000487", "\n".join(
             claude_save.build_usage_frontmatter_fields(summary)))

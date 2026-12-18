@@ -1,8 +1,9 @@
 from contextvars import ContextVar
 
-PRICE_VERSION = "4.7.0"
-PRICE_RECORDED_AT = "2026-12-06"
+PRICE_VERSION = "4.9.0"
+PRICE_RECORDED_AT = "2026-12-19"
 PRICE_CHECKED_AT = {
+    "gpt-6.3-astra": "2026-12-19",
     "gpt-6.2-astra": "2026-12-06",
     "gpt-6.2-sol": "2026-12-06",
     "gpt-6.1-terra": "2026-12-06",
@@ -11,12 +12,13 @@ PRICE_CHECKED_AT = {
     "claude-opus-5-5": "2026-12-06",
     "claude-sonnet-5-5": "2026-12-06",
     "claude-haiku-5-5": "2026-12-06",
+    "gemini-helium": "2026-12-19",
     "gemini-4-carbon": "2026-12-06",
     "gemini-4-neon": "2026-12-06",
     "gemini-4-hydrogen": "2026-12-06",
     "gemini-3.8-flash": "2026-12-06",
     "deepseek-v4.1-flash": "2026-12-06",
-    "nemotron-3-ultra-free": "2026-12-06",
+    "muse-ember-1.1": "2026-12-19",
 }
 PRICE_SOURCES = {
     "claude": "https://platform.claude.com/docs/en/about-claude/pricing",
@@ -29,6 +31,14 @@ PRICE_SOURCES = {
 # 現在表から過去へ戻す差分。next_versionは直後の価格版を明示する。
 # changesは変更したtoken単価の旧値。削除モデルは全単価を残し、追加モデルは除外しない。
 PRICE_HISTORY = {
+    "4.7.0": {"recorded_at": "2026-12-06", "next_version": "4.9.0", "changes": {
+        "nemotron-3-ultra-free": {
+            "input": Decimal("0.50"),
+            "cached_input": Decimal("0.10"),
+            "cache_write_input": Decimal("0.50"),
+            "output": Decimal("2.20"),
+        },
+    }},
     "4.5.0": {"recorded_at": "2026-11-19", "next_version": "4.7.0", "changes": {
         "claude-fable-5-1": {
             "input": Decimal("10.00"),

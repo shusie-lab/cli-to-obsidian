@@ -10,7 +10,7 @@ import sys
 def catalog(module):
     return {"version": module.active_price_version(), "recorded_at": module.PRICE_RECORDED_AT,
             "sources": module.PRICE_SOURCES, "checked_at": module.PRICE_CHECKED_AT, "effective_from": None,
-            "rates": {model: {field: str(value) for field, value in rates.items()}
+            "rates": {model: {field: (str(value) if value is not None else None) for field, value in rates.items()}
                       for model, rates in module.active_usage_rates().items()}}
 
 
@@ -24,7 +24,11 @@ def price_diff(current, candidate):
             raise ValueError("token種別が不足しています")
         if set(fields) - (required | {"cache_write_input_1h"}):
             raise ValueError("未対応の価格条件です")
-        for value in fields.values():
+        for field, value in fields.items():
+            if value is None:
+                if field == "cache_write_input":
+                    continue
+                raise ValueError("不正な単価")
             if isinstance(value, bool):
                 raise ValueError("bool単価")
             value = Decimal(str(value))
@@ -35,7 +39,10 @@ def price_diff(current, candidate):
     for model in sorted(set(before) | set(rates)):
         for field in sorted(set(before.get(model, {})) | set(rates.get(model, {}))):
             old, new = before.get(model, {}).get(field), rates.get(model, {}).get(field)
-            if old is None or new is None or Decimal(str(old)) != Decimal(str(new)):
+            if old is None and new is None:
+                if model not in before or model not in rates or field not in before.get(model, {}) or field not in rates.get(model, {}):
+                    changes.append({"model": model, "field": field, "current": old, "candidate": new})
+            elif old is None or new is None or Decimal(str(old)) != Decimal(str(new)):
                 changes.append({"model": model, "field": field, "current": old, "candidate": new})
     return changes
 

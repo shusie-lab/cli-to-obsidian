@@ -70,7 +70,9 @@ class PiSaveTests(unittest.TestCase):
         self.assertNotIn('cost_usd',self.pi.normalize_pi_usage(self.usage(), 'meta/muse-spark-1.3-contributor:free'))
         with self.pi.usage_price_version('4.5.0'):
             self.assertIn('cost_usd',self.pi.normalize_pi_usage(self.usage(), 'meta/muse-spark-1.3-contributor:free'))
-        self.assertIn('cost_usd',self.pi.normalize_pi_usage(self.usage(), 'nvidia/nemotron-3-ultra-550b-a55b:free'))
+        self.assertNotIn('cost_usd',self.pi.normalize_pi_usage(self.usage(), 'nvidia/nemotron-3-ultra-550b-a55b:free'))
+        with self.pi.usage_price_version('4.7.0'):
+            self.assertIn('cost_usd',self.pi.normalize_pi_usage(self.usage(), 'nvidia/nemotron-3-ultra-550b-a55b:free'))
         self.assertNotIn('cost_usd',self.pi.normalize_pi_usage(self.usage(), 'unknown'))
         large={'input':272001,'output':10}
         self.assertEqual(Decimal(self.pi.normalize_pi_usage(large,'openai/gpt-6-luna')['cost_usd']), Decimal('0.0544077'))

@@ -30,9 +30,13 @@ def calculate_usage_cost(rates: dict, usage: dict, *, input_multiplier=1, output
         fresh = total_input - cached - written
         if fresh < 0:
             return None
+        cache_write_rate = rates["cache_write_input"]
+        if written > 0 and cache_write_rate is None:
+            return None
+        cache_write_cost = Decimal(written) * cache_write_rate if written > 0 else Decimal(0)
         return ((
             (Decimal(fresh) * rates["input"] + Decimal(cached) * rates["cached_input"]
-             + Decimal(written) * rates["cache_write_input"]) * Decimal(str(input_multiplier))
+             + cache_write_cost) * Decimal(str(input_multiplier))
             + Decimal(output) * rates["output"] * Decimal(str(output_multiplier))
         ) / Decimal(1_000_000)).normalize()
     except (ArithmeticError, KeyError, TypeError, ValueError):

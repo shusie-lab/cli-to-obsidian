@@ -5,6 +5,27 @@
 形式は [Keep a Changelog](https://keepachangelog.com/ja/1.1.0/) を参考にし、
 バージョン番号は [Semantic Versioning](https://semver.org/lang/ja/) に従います。
 
+## [4.9.0] - 2026-12-19
+
+### Added
+
+- GPT-6.3 Astra・Gemini Helium・Muse Ember 1.1の標準API単価によるUSD参考換算に対応
+- `cache_write_input` が未掲載（`None`）のモデルについて、キャッシュ書込トークンが0の場合は換算し、0より大きい場合は換算不可とする仕組みを追加
+
+### Changed
+
+- Nemotron 3 Ultraを現行の参考単価表から外し、過去価格版（`4.7.0`以前）の履歴へ移行
+
+## [4.8.0] - 2026-12-16
+
+### Added
+
+- Antigravityで親セッションから起動した子・孫サブエージェントのトークン利用量を親セッションのUsageへ合算し、起動元ターンの回答に「子エージェント分」として表示
+
+### Changed
+
+- Antigravityの自動保存除外対象をブラウザ操作用サブエージェントだけでなく、親セッションを持つすべてのサブエージェントへ拡大
+
 ## [4.7.0] - 2026-12-06
 
 ### Added

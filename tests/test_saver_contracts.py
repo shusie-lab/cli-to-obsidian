@@ -430,13 +430,13 @@ class SaverContracts(unittest.TestCase):
 
     def test_all_registered_prices_are_used_by_each_usage_saver(self):
         # 入力10/出力5の期待額を別途計算し、raw入力から保存まで検証する。
-        prices = {"gpt-6.2-astra": "0.00028", "gpt-6.2-sol": "0.00007", "deepseek-v4.1-flash": "0.000009",
-                  "gpt-6.1-terra": "0.000035", "gpt-6-luna": "0.0000035",
-                  "nemotron-3-ultra-free": "0.000016", "claude-opus-5-5": "0.00014",
-                  "claude-sonnet-5-5": "0.00007", "claude-haiku-5-5": "0.0000035",
-                  "gemini-4-carbon": "0.00014", "gemini-4-neon": "0.000105", "gemini-4-hydrogen": "0.0000525",
-                  "gemini-3.8-flash": "0.00002625",
-                  "claude-fable-5-2": "0.00028"}
+        prices = {"gpt-6.3-astra": "0.00028", "gpt-6.2-astra": "0.00028", "gpt-6.2-sol": "0.00007",
+                  "deepseek-v4.1-flash": "0.000009", "gpt-6.1-terra": "0.000035", "gpt-6-luna": "0.0000035",
+                  "claude-opus-5-5": "0.00014", "claude-sonnet-5-5": "0.00007",
+                  "claude-haiku-5-5": "0.0000035", "gemini-helium": "0.0000525",
+                  "gemini-4-carbon": "0.00014", "gemini-4-neon": "0.000105",
+                  "gemini-4-hydrogen": "0.0000525", "gemini-3.8-flash": "0.00002625",
+                  "claude-fable-5-2": "0.00028", "muse-ember-1.1": "0.00000245"}
         for provider in ("codex", "claude", "opencode", "pi"):
             self.assertEqual(set(self.modules[provider].STANDARD_USAGE_RATES), set(prices))
             for model, price in prices.items():
@@ -550,6 +550,15 @@ class SaverContracts(unittest.TestCase):
         agy = self.modules["agy"]
         for suffix in ("gemini-4-carbon-high", "Gemini 4 Carbon (high)"):
             self.assertEqual(agy.agy_usage_model(suffix), "gemini-4-carbon")
+        for suffix in ("gemini-helium", "gemini-helium-medium", "Gemini Helium (high)"):
+            self.assertEqual(agy.agy_usage_model(suffix), "gemini-helium")
+        for provider in ("agy", "codex", "claude", "opencode", "pi"):
+            module = self.modules[provider]
+            for model in ("gemini-helium", "muse-ember-1.1"):
+                self.assertIsNone(module._usage_cost(model, {
+                    "input_tokens": 100, "cache_write_input_tokens": 1, "output_tokens": 10}))
+                self.assertIsNotNone(module._usage_cost(model, {
+                    "input_tokens": 100, "cache_write_input_tokens": 0, "output_tokens": 10}))
         for provider in ("agy", "codex", "claude", "opencode", "pi"):
             module = self.modules[provider]
             for model, rates, date in cases:
@@ -836,7 +845,7 @@ class SaverContracts(unittest.TestCase):
             module.handle_stop_event(payload)
         return Path(module.load_state(session)["output_path"])
 
-    def test_agy_skips_only_browser_subagent_notes(self):
+    def test_agy_skips_all_subagent_notes(self):
         module = self.modules["agy"]
         data_dir = self.root / "antigravity-cli"
         data_dir.mkdir()
@@ -845,18 +854,24 @@ class SaverContracts(unittest.TestCase):
                 "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, "
                 "parent_conversation_id TEXT, agent_name TEXT)"
             )
+            connection.execute(
+                "CREATE TABLE conversation_parents (conversation_id TEXT PRIMARY KEY, parent_id TEXT NOT NULL)"
+            )
             connection.executemany("INSERT INTO conversation_summaries VALUES (?, ?, ?)", [
                 ("browser-child", "parent", "browser"),
-                ("parent", "", ""),
+                ("image-child", "parent", "image-generator"),
                 ("research-child", "parent", "research"),
+                ("parent", "", ""),
             ])
-        marker = data_dir / "brain/parent/.system_generated/subagents/early-browser.json"
+            connection.execute("INSERT INTO conversation_parents VALUES (?, ?)", ("parents-only-child", "parent"))
+        marker = data_dir / "brain/parent/.system_generated/subagents/early-child.json"
         marker.parent.mkdir(parents=True)
         marker.write_text(json.dumps({
-            "conversationId": "early-browser", "subagentDescriptor": {"typeName": "browser"},
+            "conversationId": "early-child", "subagentDescriptor": {"typeName": "image-generator"},
         }))
         rows = self.rows("agy", answer="操作結果")
-        for session in ("browser-child", "early-browser", "parent", "research-child", "missing-summary"):
+        skipped_sessions = {"browser-child", "image-child", "research-child", "parents-only-child", "early-child"}
+        for session in ("browser-child", "image-child", "research-child", "parents-only-child", "early-child", "parent", "missing-summary"):
             with self.subTest(session=session):
                 transcript = data_dir / "brain" / session / ".system_generated/logs/transcript_full.jsonl"
                 transcript.parent.mkdir(parents=True)
@@ -866,14 +881,109 @@ class SaverContracts(unittest.TestCase):
                 with patch.object(module, "retrieve_quota", return_value=None) as quota:
                     module.handle_stop_event({"conversationId": session, "transcriptPath": str(transcript)})
                 state = module.load_state(session)
-                if session in {"browser-child", "early-browser"}:
+                if session in skipped_sessions:
                     quota.assert_not_called()
                     self.assertFalse(module.state_path(session).exists())
                     diagnostic = json.loads(module.diagnostic_path(session).read_text())
-                    self.assertEqual(diagnostic["skip_reason"], "browser_subagent")
+                    self.assertEqual(diagnostic["skip_reason"], "subagent")
                 else:
                     self.assertTrue(Path(state["output_path"]).is_file())
-        self.assertEqual(len(list(module.OUTPUT_BASE.glob("*.md"))), 3)
+        self.assertEqual(len(list(module.OUTPUT_BASE.glob("*.md"))), 2)
+
+    def test_agy_aggregates_subagent_usage_into_parent(self):
+        module = self.modules["agy"]
+        data_dir = self.root / "antigravity-cli"
+        data_dir.mkdir()
+        with sqlite3.connect(str(data_dir / "conversation_summaries.db")) as connection:
+            connection.execute(
+                "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, "
+                "parent_conversation_id TEXT, agent_name TEXT)"
+            )
+            connection.executemany("INSERT INTO conversation_summaries VALUES (?, ?, ?)", [
+                ("parent", "", ""),
+                ("child-1", "parent", "image-generator"),
+                ("grandchild-1", "child-1", "research"),
+                ("db-only-child", "parent", "browser"),
+            ])
+
+        def write_transcript(session: str, rows: list[dict], filename: str = "transcript.jsonl") -> Path:
+            path = data_dir / "brain" / session / ".system_generated/logs" / filename
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text("".join(json.dumps(row) + "\n" for row in rows), encoding="utf-8")
+            return path
+
+        parent_rows = [
+            {"step_index": 0, "type": "USER_INPUT", "created_at": "2026-12-16T05:00:00Z", "content": "1つ目の依頼"},
+            {
+                "step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-12-16T05:00:05Z",
+                "model": "gemini-4-neon-medium", "input_tokens": 100, "cache_read_tokens": 50, "output_tokens": 20,
+                "content": "1つ目の回答",
+            },
+            {"step_index": 10, "type": "USER_INPUT", "created_at": "2026-12-16T05:05:00Z", "content": "画像を作って"},
+            {
+                "step_index": 15, "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-12-16T05:06:00Z",
+                "model": "gemini-4-neon-medium", "input_tokens": 200, "cache_read_tokens": 100, "output_tokens": 30,
+                "content": "画像を作成しました",
+            },
+        ]
+        child_rows = [
+            {
+                "step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-12-16T05:05:10Z",
+                "model": "gemini-4-hydrogen-high", "input_tokens": 30, "cache_read_tokens": 10, "output_tokens": 5,
+                "content": "子エージェント完了",
+            },
+        ]
+        grandchild_rows = [
+            {
+                "step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-12-16T05:05:20Z",
+                "model": "gemini-4-hydrogen-high", "input_tokens": 20, "cache_read_tokens": 0, "output_tokens": 5,
+                "content": "孫エージェント完了",
+            },
+        ]
+        db_only_rows = [
+            {
+                "step_index": 1, "type": "PLANNER_RESPONSE", "status": "DONE", "created_at": "2026-12-16T05:05:30Z",
+                "model": "gemini-4-carbon-high", "input_tokens": 10, "cache_read_tokens": 0, "output_tokens": 5,
+                "content": "DB登録のみの子",
+            },
+        ]
+
+        parent_transcript = write_transcript("parent", parent_rows)
+        write_transcript("child-1", child_rows)
+        write_transcript("grandchild-1", grandchild_rows)
+        write_transcript("db-only-child", db_only_rows)
+
+        parent_marker = data_dir / "brain/parent/.system_generated/subagents/child-1.json"
+        parent_marker.parent.mkdir(parents=True, exist_ok=True)
+        parent_marker.write_text(json.dumps({
+            "conversationId": "child-1",
+            "subagentDescriptor": {"typeName": "image-generator"},
+            "spawnStepIndex": 12,
+        }), encoding="utf-8")
+        child_marker = data_dir / "brain/child-1/.system_generated/subagents/grandchild-1.json"
+        child_marker.parent.mkdir(parents=True, exist_ok=True)
+        child_marker.write_text(json.dumps({
+            "conversationId": "grandchild-1",
+            "subagentDescriptor": {"typeName": "research"},
+            "spawnStepIndex": 1,
+        }), encoding="utf-8")
+
+        with patch.object(module, "retrieve_quota", return_value=None):
+            module.handle_stop_event({"conversationId": "parent", "transcriptPath": str(parent_transcript)})
+            # 2回目のStopでUsage集計範囲行が重複せず二重計上も起きないことを確認する。
+            module.handle_stop_event({"conversationId": "parent", "transcriptPath": str(parent_transcript)})
+
+        note_path = Path(module.load_state("parent")["output_path"])
+        content = note_path.read_text(encoding="utf-8")
+        # 親: 170 + 330 = 500, 子: 45 + 25 + 15 = 85 -> 合計 585
+        self.assertIn("total_tokens: 585", content)
+        self.assertIn("parent_tokens: 500", content)
+        self.assertIn("subagent_tokens: 85", content)
+        self.assertIn("unattributed_subagent_tokens: 15", content)
+        self.assertEqual(content.count("📊 **Usage集計範囲**:"), 1)
+        self.assertIn("📊 **Usage集計範囲**: 親 500 tok・子 85 tok（回答に紐付かない子 15 tok）", content)
+        # 2ターン目の回答calloutに子+孫の70 tokが「子エージェント分」として紐付く。
+        self.assertIn("子エージェント分 (gemini-4-hydrogen 70 tok", content)
 
     def test_agy_stop_observation_is_fixed_and_recovers_after_state_loss(self):
         module = self.modules["agy"]

@@ -7,9 +7,18 @@
 #     Gemini 3.8 Flash は2026年末までのStandard割引価格。
 # - DeepSeek: https://api-docs.deepseek.com/quick_start/pricing/
 #     Peak単価を使用。自動キャッシュ書込分はcache missの入力単価で換算。
-# - OpenRouter (Gemini cache write / Nemotron): https://openrouter.ai/api/v1/models
-#     Geminiのcache writeはOpenRouter Standardのtoken単価、NemotronはDeepInfra通常単価。
+# - OpenRouter (Gemini cache write): https://openrouter.ai/api/v1/models
+#     Gemini 4系 / 3.8 のcache writeはOpenRouter Standardのtoken単価。
+#     Gemini Helium はExplicit Caching非対応のため cache_write_input=None（書込0時のみ換算）。
+# - Meta (Muse): https://dev.meta.ai/docs/pricing-rate-limits/
+#     Standard単価。cache write単価は未掲載のため None（書込0時のみ換算）。
 STANDARD_USAGE_RATES = {
+    "gpt-6.3-astra": {
+        "input": Decimal("8.00"),
+        "cached_input": Decimal("0.40"),
+        "cache_write_input": Decimal("10.00"),
+        "output": Decimal("40.00"),
+    },
     "gpt-6.2-astra": {
         "input": Decimal("8.00"),
         "cached_input": Decimal("0.40"),
@@ -62,6 +71,12 @@ STANDARD_USAGE_RATES = {
         "output": Decimal("0.50"),
         "cache_write_input_1h": Decimal("0.20"),
     },
+    "gemini-helium": {
+        "input": Decimal("1.50"),
+        "cached_input": Decimal("0.075"),
+        "cache_write_input": None,
+        "output": Decimal("7.50"),
+    },
     "gemini-4-carbon": {
         "input": Decimal("4.00"),
         "cached_input": Decimal("0.20"),
@@ -92,11 +107,11 @@ STANDARD_USAGE_RATES = {
         "cache_write_input": Decimal("0.30"),
         "output": Decimal("1.20"),
     },
-    "nemotron-3-ultra-free": {
-        "input": Decimal("0.50"),
-        "cached_input": Decimal("0.10"),
-        "cache_write_input": Decimal("0.50"),
-        "output": Decimal("2.20"),
+    "muse-ember-1.1": {
+        "input": Decimal("0.07"),
+        "cached_input": Decimal("0.002"),
+        "cache_write_input": None,
+        "output": Decimal("0.35"),
     },
 }
 

@@ -12,7 +12,7 @@
 | Claude Code | 親・子それぞれのmessage IDごとの最後の`message.usage`を集計。 | 子の`parentUuid`が一つの親ターンに結び付く場合のみ回答へ加算。親・子・回答に紐付かない子のtoken内訳も表示します。 |
 | OpenCode | SQLiteのassistantレコードをmessage IDごとに集計。本文のないツール専用レコードも含めます。 | 同じユーザー発話内の連続する同一モデルの回答をまとめ、本文のないUsageも近い回答へ加算します。 |
 | Pi | 全分岐のentryをIDごとに集計。圧縮・分岐要約・追加Usage・Usage付きツール結果も含めます。 | 現在の分岐のUsageのみ表示。同一ターン・同一モデルを優先して近い回答へ加算します。 |
-| Antigravity | transcriptの完了済み`PLANNER_RESPONSE`をstep番号ごとに集計。ツール呼び出しだけの応答も含めます。 | 同じユーザー発話内の中間ステップを次の表示回答に加算します。表示回答へ紐付かないステップはセッション計に含めます。 |
+| Antigravity | 親および子・孫サブエージェントのtranscriptの完了済み`PLANNER_RESPONSE`をstep番号ごとに集計。ツール呼び出しだけの応答も含めます。 | 同じユーザー発話内の中間ステップを次の表示回答に加算し、サブエージェント分は起動されたターンの最後の表示回答へ「子エージェント分」として加算します。表示回答へ紐付かない分はセッション計に含めます。 |
 
 Codexの子Usageは対象の`session_id`と一致するレコードに限定します。Claudeの子は`親transcript拡張子なし/subagents/agent-*.jsonl`から読み、別sessionId・symlinkを除外します。子の本文は親ノートへ混ぜません。Piでモデルを特定できないUsageは`unknown`としてtokenのみ集計します。
 
@@ -45,16 +45,16 @@ OpenCodeはassistantの`cost`、Piは`usage.cost.total`、ClaudeはstatusLineの
 
 | 系列 | 登録モデル |
 | --- | --- |
-| GPT | GPT-6.2 Astra、GPT-6.2 Sol、GPT-6.1 Terra、GPT-6 Luna |
+| GPT | GPT-6.3 Astra、GPT-6.2 Astra、GPT-6.2 Sol、GPT-6.1 Terra、GPT-6 Luna |
 | Claude | Fable 5.2、Opus 5.5、Sonnet 5.5、Haiku 5.5 |
-| Gemini | Gemini 4 Carbon、Gemini 4 Neon、Gemini 4 Hydrogen、Gemini 3.8 Flash |
+| Gemini | Gemini Helium、Gemini 4 Carbon、Gemini 4 Neon、Gemini 4 Hydrogen、Gemini 3.8 Flash |
 | DeepSeek | DeepSeek V4.1 Flash（`deepseek-flash`も対応） |
-| その他 | Nemotron 3 Ultra |
+| Meta | Muse Ember 1.1 |
 
 - GPTの272K超入力: Codexは先頭の`APPLY_LONG_CONTEXT_PRICING = False`で倍率なしです。`True`にするとリクエスト単位で入力・キャッシュ系2倍、出力1.5倍となり、対象回答に`⚠︎ 272K+`を表示します。Claude・OpenCode・Piの既定は`True`です。CLI報告コストには掛けません。
 - Claude: cache writeの5分・1時間を区別します。Haiku 5.5は1リクエストの入力総数が10万token超の場合に全種別5倍、Opus 5.5・Sonnet 5.5は20万token超でも標準単価です。Fast・地域・TTL等の価格条件を確定できない場合は換算を省略します。
 - DeepSeek: 登録済みピーク単価を固定で使用し、時刻によるオフピーク切り替えは行いません。
-- Geminiの参考単価は、Gemini 3.8 Flashが2026年末までのStandard割引価格、Gemini 4 Carbon・Gemini 4 Neon・Gemini 4 HydrogenがStandard単価です。日付付きIDは`gemini-4-neon-20261118`・`gemini-4-hydrogen-20261112`（過去版履歴の`gemini-4-argon-20261013`も維持）に対応します。cache writeはOpenRouter掲載のtoken単価を使い、Googleの時間単位の保管料は加算しません。
+- Geminiの参考単価は、Gemini 3.8 Flashが2026年末までのStandard割引価格、Gemini Helium・Gemini 4 Carbon・Gemini 4 Neon・Gemini 4 HydrogenがStandard単価です。日付付きIDは`gemini-4-neon-20261118`・`gemini-4-hydrogen-20261112`（過去版履歴の`gemini-4-argon-20261013`も維持）に対応します。Gemini 4系・3.8のcache writeはOpenRouter掲載のtoken単価を使い、Googleの時間単位の保管料は加算しません。Gemini HeliumおよびMuse Ember 1.1はcache write単価が不明（`None`）のため、書込トークンが0のときのみ換算し、0より大きい場合は換算不可とします。
 - Batch・Flex・Priority・ツール料金などは参考換算に含めません。単価は自動更新しません。
 
 収録単価・価格版・確認日・出典は、[check_usage_prices.py](../check_usage_prices.py)・[rebuild_session.py](../rebuild_session.py)・[claude_save.py](../claude_save.py)を同じディレクトリへ置き、次で確認できます。
@@ -114,7 +114,7 @@ tags:
 message_count: 2
 usage:
   cost_basis: "reference"
-  price_version: "4.7.0"
+  price_version: "4.9.0"
   input_tokens: 120000
   cached_input_tokens: 100000
   cache_write_input_tokens: 0

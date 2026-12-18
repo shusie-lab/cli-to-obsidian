@@ -8,7 +8,7 @@ Antigravity CLI の会話履歴を Obsidian に自動保存するフックスク
   - Stop : セッション終了時（またはアイドル移行時）に Markdown ファイルの作成・追記を行う
 """
 
-__version__ = "4.7.0"
+__version__ = "4.9.0"
 
 import json
 import math
@@ -56,9 +56,18 @@ APPLY_LONG_CONTEXT_PRICING = False
 #     Gemini 3.8 Flash は2026年末までのStandard割引価格。
 # - DeepSeek: https://api-docs.deepseek.com/quick_start/pricing/
 #     Peak単価を使用。自動キャッシュ書込分はcache missの入力単価で換算。
-# - OpenRouter (Gemini cache write / Nemotron): https://openrouter.ai/api/v1/models
-#     Geminiのcache writeはOpenRouter Standardのtoken単価、NemotronはDeepInfra通常単価。
+# - OpenRouter (Gemini cache write): https://openrouter.ai/api/v1/models
+#     Gemini 4系 / 3.8 のcache writeはOpenRouter Standardのtoken単価。
+#     Gemini Helium はExplicit Caching非対応のため cache_write_input=None（書込0時のみ換算）。
+# - Meta (Muse): https://dev.meta.ai/docs/pricing-rate-limits/
+#     Standard単価。cache write単価は未掲載のため None（書込0時のみ換算）。
 STANDARD_USAGE_RATES = {
+    "gpt-6.3-astra": {
+        "input": Decimal("8.00"),
+        "cached_input": Decimal("0.40"),
+        "cache_write_input": Decimal("10.00"),
+        "output": Decimal("40.00"),
+    },
     "gpt-6.2-astra": {
         "input": Decimal("8.00"),
         "cached_input": Decimal("0.40"),
@@ -111,6 +120,12 @@ STANDARD_USAGE_RATES = {
         "output": Decimal("0.50"),
         "cache_write_input_1h": Decimal("0.20"),
     },
+    "gemini-helium": {
+        "input": Decimal("1.50"),
+        "cached_input": Decimal("0.075"),
+        "cache_write_input": None,
+        "output": Decimal("7.50"),
+    },
     "gemini-4-carbon": {
         "input": Decimal("4.00"),
         "cached_input": Decimal("0.20"),
@@ -141,11 +156,11 @@ STANDARD_USAGE_RATES = {
         "cache_write_input": Decimal("0.30"),
         "output": Decimal("1.20"),
     },
-    "nemotron-3-ultra-free": {
-        "input": Decimal("0.50"),
-        "cached_input": Decimal("0.10"),
-        "cache_write_input": Decimal("0.50"),
-        "output": Decimal("2.20"),
+    "muse-ember-1.1": {
+        "input": Decimal("0.07"),
+        "cached_input": Decimal("0.002"),
+        "cache_write_input": None,
+        "output": Decimal("0.35"),
     },
 }
 
@@ -156,9 +171,10 @@ USAGE_COST_USD_PER_1M_TOKEN_TYPE = STANDARD_USAGE_RATES
 # BEGIN GENERATED: usage-price-history
 from contextvars import ContextVar
 
-PRICE_VERSION = "4.7.0"
-PRICE_RECORDED_AT = "2026-12-06"
+PRICE_VERSION = "4.9.0"
+PRICE_RECORDED_AT = "2026-12-19"
 PRICE_CHECKED_AT = {
+    "gpt-6.3-astra": "2026-12-19",
     "gpt-6.2-astra": "2026-12-06",
     "gpt-6.2-sol": "2026-12-06",
     "gpt-6.1-terra": "2026-12-06",
@@ -167,12 +183,13 @@ PRICE_CHECKED_AT = {
     "claude-opus-5-5": "2026-12-06",
     "claude-sonnet-5-5": "2026-12-06",
     "claude-haiku-5-5": "2026-12-06",
+    "gemini-helium": "2026-12-19",
     "gemini-4-carbon": "2026-12-06",
     "gemini-4-neon": "2026-12-06",
     "gemini-4-hydrogen": "2026-12-06",
     "gemini-3.8-flash": "2026-12-06",
     "deepseek-v4.1-flash": "2026-12-06",
-    "nemotron-3-ultra-free": "2026-12-06",
+    "muse-ember-1.1": "2026-12-19",
 }
 PRICE_SOURCES = {
     "claude": "https://platform.claude.com/docs/en/about-claude/pricing",
@@ -185,6 +202,14 @@ PRICE_SOURCES = {
 # 現在表から過去へ戻す差分。next_versionは直後の価格版を明示する。
 # changesは変更したtoken単価の旧値。削除モデルは全単価を残し、追加モデルは除外しない。
 PRICE_HISTORY = {
+    "4.7.0": {"recorded_at": "2026-12-06", "next_version": "4.9.0", "changes": {
+        "nemotron-3-ultra-free": {
+            "input": Decimal("0.50"),
+            "cached_input": Decimal("0.10"),
+            "cache_write_input": Decimal("0.50"),
+            "output": Decimal("2.20"),
+        },
+    }},
     "4.5.0": {"recorded_at": "2026-11-19", "next_version": "4.7.0", "changes": {
         "claude-fable-5-1": {
             "input": Decimal("10.00"),
@@ -350,9 +375,13 @@ def calculate_usage_cost(rates: dict, usage: dict, *, input_multiplier=1, output
         fresh = total_input - cached - written
         if fresh < 0:
             return None
+        cache_write_rate = rates["cache_write_input"]
+        if written > 0 and cache_write_rate is None:
+            return None
+        cache_write_cost = Decimal(written) * cache_write_rate if written > 0 else Decimal(0)
         return ((
             (Decimal(fresh) * rates["input"] + Decimal(cached) * rates["cached_input"]
-             + Decimal(written) * rates["cache_write_input"]) * Decimal(str(input_multiplier))
+             + cache_write_cost) * Decimal(str(input_multiplier))
             + Decimal(output) * rates["output"] * Decimal(str(output_multiplier))
         ) / Decimal(1_000_000)).normalize()
     except (ArithmeticError, KeyError, TypeError, ValueError):
@@ -1991,27 +2020,60 @@ def find_jsonl_path(session_id: str, transcript_path: str) -> Path | None:
     return None
 
 
-def is_browser_subagent(session_id: str, jsonl_path: Path) -> bool:
-    """親を持つブラウザ操作用サブエージェントをAntigravityの記録から判定する。"""
-    if not isinstance(session_id, str) or safe_session_key(session_id) != session_id:
-        return False
+def _agy_data_dir_for_transcript(session_id: str, jsonl_path: Path) -> Path:
     path = jsonl_path.absolute()
-    data_dir = agy_cli_data_dir()
     if path.parts[-5:-1] == ("brain", session_id, ".system_generated", "logs"):
-        data_dir = path.parents[4]
+        return path.parents[4]
+    return agy_cli_data_dir()
 
-    database = data_dir / "conversation_summaries.db"
+
+def _open_readonly_sqlite(database: Path) -> sqlite3.Connection | None:
+    """WALモードのDBも含めて安全に読み取り専用で開く。"""
+    if not database.is_file():
+        return None
     try:
-        with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=0.1)) as connection:
-            summary = connection.execute(
-                "SELECT parent_conversation_id, agent_name FROM conversation_summaries WHERE conversation_id = ?",
-                (session_id,),
-            ).fetchone()
-        if summary is not None:
-            parent_id, agent_name = summary
-            return bool(parent_id) and agent_name == "browser"
+        return sqlite3.connect(database.as_uri() + "?mode=ro", uri=True, timeout=0.1)
     except sqlite3.Error:
         pass
+    try:
+        connection = sqlite3.connect(str(database), timeout=0.1)
+        connection.execute("PRAGMA query_only = ON")
+        return connection
+    except sqlite3.Error:
+        pass
+    try:
+        return sqlite3.connect(database.as_uri() + "?mode=ro&immutable=1", uri=True, timeout=0.1)
+    except sqlite3.Error:
+        return None
+
+
+def is_subagent(session_id: str, jsonl_path: Path) -> bool:
+    """親を持つサブエージェントセッションをAntigravityの記録から判定する。"""
+    if not isinstance(session_id, str) or safe_session_key(session_id) != session_id:
+        return False
+    data_dir = _agy_data_dir_for_transcript(session_id, jsonl_path)
+
+    connection = _open_readonly_sqlite(data_dir / "conversation_summaries.db")
+    if connection is not None:
+        try:
+            with closing(connection):
+                summary = connection.execute(
+                    "SELECT parent_conversation_id FROM conversation_summaries WHERE conversation_id = ?",
+                    (session_id,),
+                ).fetchone()
+                if summary is not None and bool(summary[0]):
+                    return True
+                try:
+                    parent_row = connection.execute(
+                        "SELECT parent_id FROM conversation_parents WHERE conversation_id = ?",
+                        (session_id,),
+                    ).fetchone()
+                    if parent_row is not None and bool(parent_row[0]):
+                        return True
+                except sqlite3.Error:
+                    pass
+        except sqlite3.Error:
+            pass
 
     # 会話DBに反映される前でも、親側に起動時の情報があれば判定できる。
     try:
@@ -2023,12 +2085,193 @@ def is_browser_subagent(session_id: str, jsonl_path: Path) -> bool:
             record = json.loads(marker.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             continue
-        if not isinstance(record, dict) or record.get("conversationId") != session_id:
-            continue
-        descriptor = record.get("subagentDescriptor")
-        if isinstance(descriptor, dict) and descriptor.get("typeName") == "browser":
+        if isinstance(record, dict) and record.get("conversationId") == session_id:
             return True
     return False
+
+
+def _find_subagent_sessions(session_id: str, jsonl_path: Path) -> list[tuple[str, int | None, Path]]:
+    """親セッションから子・孫サブエージェントの(id, root_spawn_step, transcript_path)を収集する。"""
+    if not isinstance(session_id, str) or safe_session_key(session_id) != session_id:
+        return []
+    data_dir = _agy_data_dir_for_transcript(session_id, jsonl_path)
+    brain_dir = data_dir / "brain"
+
+    db_children_by_parent: dict[str, set[str]] = {}
+    connection = _open_readonly_sqlite(data_dir / "conversation_summaries.db")
+    if connection is not None:
+        try:
+            with closing(connection):
+                for child_id, parent_id in connection.execute(
+                    "SELECT conversation_id, parent_conversation_id FROM conversation_summaries "
+                    "WHERE parent_conversation_id IS NOT NULL AND parent_conversation_id != ''"
+                ):
+                    if isinstance(child_id, str) and isinstance(parent_id, str):
+                        db_children_by_parent.setdefault(parent_id, set()).add(child_id)
+                try:
+                    for child_id, parent_id in connection.execute(
+                        "SELECT conversation_id, parent_id FROM conversation_parents "
+                        "WHERE parent_id IS NOT NULL AND parent_id != ''"
+                    ):
+                        if isinstance(child_id, str) and isinstance(parent_id, str):
+                            db_children_by_parent.setdefault(parent_id, set()).add(child_id)
+                except sqlite3.Error:
+                    pass
+        except sqlite3.Error:
+            pass
+
+    visited = {session_id}
+    queue: list[tuple[str, int | None]] = [(session_id, None)]
+    results: list[tuple[str, int | None, Path]] = []
+
+    while queue:
+        current_id, inherited_spawn = queue.pop(0)
+        direct_children: dict[str, int | None] = {}
+
+        subagents_dir = brain_dir / current_id / ".system_generated" / "subagents"
+        try:
+            marker_paths = sorted(subagents_dir.glob("*.json")) if subagents_dir.is_dir() else []
+        except OSError:
+            marker_paths = []
+        for marker in marker_paths:
+            try:
+                if marker.is_symlink():
+                    continue
+                record = json.loads(marker.read_text(encoding="utf-8"))
+            except (OSError, ValueError):
+                continue
+            if not isinstance(record, dict):
+                continue
+            child_id = record.get("conversationId")
+            if not isinstance(child_id, str) or safe_session_key(child_id) != child_id:
+                continue
+            raw_spawn = record.get("spawnStepIndex")
+            spawn_step = raw_spawn if isinstance(raw_spawn, int) and not isinstance(raw_spawn, bool) else None
+            direct_children[child_id] = spawn_step
+
+        for child_id in sorted(db_children_by_parent.get(current_id, ())):
+            if safe_session_key(child_id) != child_id:
+                continue
+            direct_children.setdefault(child_id, None)
+
+        for child_id, spawn_step in direct_children.items():
+            if child_id in visited:
+                continue
+            visited.add(child_id)
+            root_spawn = inherited_spawn if inherited_spawn is not None else spawn_step
+            queue.append((child_id, root_spawn))
+
+            logs_dir = brain_dir / child_id / ".system_generated" / "logs"
+            child_jsonl = None
+            for filename in ("transcript.jsonl", "transcript_full.jsonl"):
+                candidate = logs_dir / filename
+                try:
+                    if candidate.is_file() and not candidate.is_symlink():
+                        child_jsonl = candidate
+                        break
+                except OSError:
+                    continue
+            if child_jsonl is not None:
+                results.append((child_id, root_spawn, child_jsonl))
+
+    return results
+
+
+def _read_transcript_usage_records(jsonl_path: Path) -> list[dict]:
+    """transcript JSONLからDONE状態のPLANNER_RESPONSEのusage recordを抽出する。"""
+    unique_messages: dict[int, dict] = {}
+    try:
+        content = jsonl_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeError) as error:
+        logger.info("サブエージェントのJSONL読み込みに失敗しました: %s: %s", jsonl_path, error)
+        return []
+    for line in content.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            msg = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(msg, dict):
+            continue
+        try:
+            normalized_idx = int(msg.get("step_index"))
+        except (TypeError, ValueError):
+            continue
+        unique_messages[normalized_idx] = msg
+
+    current_model = None
+    records = []
+    for idx in sorted(unique_messages):
+        msg = unique_messages[idx]
+        msg_type = msg.get("type")
+        if msg_type == "USER_INPUT":
+            model_name = extract_model_name(msg.get("content"))
+            if model_name:
+                current_model = model_name
+        elif msg_type == "PLANNER_RESPONSE" and msg.get("status") == "DONE":
+            records.append(agy_usage_record(msg, current_model))
+    return records
+
+
+def _read_subagent_usage_records(session_id: str, jsonl_path: Path) -> list[dict]:
+    """子・孫サブエージェントのtranscriptからusage recordを集める。"""
+    records = []
+    for _, root_spawn_step, child_path in _find_subagent_sessions(session_id, jsonl_path):
+        for record in _read_transcript_usage_records(child_path):
+            record["spawn_step_index"] = root_spawn_step
+            records.append(record)
+    return records
+
+
+def _attach_agy_subagent_usage(messages: list[dict], subagent_records: list[dict]) -> None:
+    """子サブエージェントのusageを、起動された親ターンの最後の表示可能な回答へ紐付ける。"""
+    if not subagent_records or not messages:
+        return
+    turns: list[tuple[int | None, list[int]]] = []
+    for index, message in enumerate(messages):
+        msg_type = message.get("type")
+        if msg_type == "user_message":
+            try:
+                step_idx = int(message.get("step_index"))
+            except (TypeError, ValueError):
+                step_idx = None
+            turns.append((step_idx, []))
+        elif msg_type == "agent_message" and str(message.get("message", "")).strip():
+            if not turns:
+                turns.append((None, []))
+            turns[-1][1].append(index)
+
+    if not turns:
+        return
+
+    child_assigned: dict[int, list[dict]] = {}
+    for record in subagent_records:
+        spawn_step = record.get("spawn_step_index")
+        if not isinstance(spawn_step, int) or isinstance(spawn_step, bool):
+            continue
+        target_turn = None
+        for turn_start, agent_indices in turns:
+            if turn_start is None:
+                if target_turn is None:
+                    target_turn = agent_indices
+            elif turn_start <= spawn_step:
+                target_turn = agent_indices
+            else:
+                break
+        if target_turn:
+            target_index = target_turn[-1]
+            child_assigned.setdefault(target_index, []).append(record)
+            record["answer_attributed"] = True
+
+    for index, child_records in child_assigned.items():
+        child_usage = summarize_agy_usage(child_records)
+        if child_usage is not None:
+            messages[index]["usage"] = _merge_usage_summaries(messages[index].get("usage"), child_usage)
+            messages[index]["subagent_usage"] = _merge_usage_summaries(
+                messages[index].get("subagent_usage"), child_usage
+            )
 
 
 def extract_model_name(content) -> str | None:
@@ -2167,8 +2410,8 @@ def agy_usage_model(value: object) -> str:
     """agyのGeminiモデル名から、価格照合に使うモデルIDを返す。"""
     name = _normalize_usage_model(value)
     match = re.fullmatch(
-        r"(gemini-4-(?:argon|carbon|neon|hydrogen)|gemini-3\.8-flash)"
-        r"(?:-(?:low|medium|high|xhigh|max)| \((?:low|medium|high|xhigh|max)\))?",
+        r"(gemini-helium|gemini-4-(?:argon|carbon|neon|hydrogen)|gemini-3\.8-flash)"
+        r"(?:-(?:low|medium|high|xhigh|max)|[- ]?\((?:low|medium|high|xhigh|max)\))?",
         name.replace(" ", "-", 2) if name.startswith("gemini ") else name,
     )
     return match[1] if match else name or "unknown"
@@ -2631,9 +2874,11 @@ def add_quota_metadata(content: str, initial_quota: dict | None, final_quota: di
     return "---\n" + frontmatter + "\n---\n" + body
 
 
+AGY_USAGE_SCOPE_PREFIX = "📊 **Usage集計範囲**: "
 AGY_UNATTRIBUTED_USAGE_PREFIX = "📊 **回答本文に対応しないUsage**: "
 AGY_USAGE_SECTION_PATTERN = re.compile(
     r"\A\n*💰 \*\*Usage \(USD換算\)\*\*:[^\n]*\n"
+    rf"(?:{re.escape(AGY_USAGE_SCOPE_PREFIX)}[^\n]*\n)?"
     rf"(?:{re.escape(AGY_UNATTRIBUTED_USAGE_PREFIX)}[^\n]*\n)?\n?"
 )
 
@@ -3058,13 +3303,15 @@ def _handle_stop_event(hook_input: dict) -> None:
     if not jsonl_path:
         mark_save_skipped("transcript_missing")
         return
-    if is_browser_subagent(session_id, jsonl_path):
-        mark_save_skipped("browser_subagent")
+    if is_subagent(session_id, jsonl_path):
+        mark_save_skipped("subagent")
         return
     usage_records = []
     unattributed_usage_records = []
     all_messages = load_jsonl_messages(jsonl_path, usage_records=usage_records,
                                        unattributed_usage_records=unattributed_usage_records)
+    subagent_records = _read_subagent_usage_records(session_id, jsonl_path)
+    _attach_agy_subagent_usage(all_messages, subagent_records)
 
     state = load_state(session_id)
     try:
@@ -3084,8 +3331,9 @@ def _handle_stop_event(hook_input: dict) -> None:
     all_messages = apply_stop_completion(all_messages, state, path.read_text(encoding="utf-8"), last_id, hook_input)
     new_messages = get_new_messages(all_messages, last_id)
 
-    # Usageの対象には、本文を持たないツール呼び出しの応答も含まれる。
+    # Usageの対象には、本文を持たないツール呼び出しや子サブエージェントの応答も含まれる。
     response_models = {record["model"] for record in usage_records}
+    response_models.update(record["model"] for record in subagent_records)
     response_models.update(message["model"] for message in all_messages if message["type"] == "agent_message")
     used_groups = {agy_quota_group(model) for model in response_models}
     initial_quota, final_quota = session_quotas(state, used_groups)
@@ -3142,7 +3390,16 @@ def _handle_stop_event(hook_input: dict) -> None:
         saved_quota = recover_quota_frontmatter(content)
         if build_quota_frontmatter_fields(*saved_quota) != build_quota_frontmatter_fields(initial_quota, final_quota):
             refreshed = add_quota_metadata(refreshed, initial_quota, final_quota)
-    usage = summarize_agy_usage(usage_records)
+    usage = summarize_agy_usage(usage_records + subagent_records)
+    if usage is not None and any(record.get("usage") for record in subagent_records):
+        usage["scope"] = {
+            "parent_tokens": sum(record["usage"]["total_tokens"] for record in usage_records if record.get("usage")),
+            "subagent_tokens": sum(record["usage"]["total_tokens"] for record in subagent_records if record.get("usage")),
+            "unattributed_subagent_tokens": sum(
+                record["usage"]["total_tokens"] for record in subagent_records
+                if record.get("usage") and not record.get("answer_attributed")
+            ),
+        }
     unattributed_usage = summarize_agy_usage(unattributed_usage_records)
     refreshed = refresh_agy_usage_metadata(refreshed, usage, all_messages, unattributed_usage=unattributed_usage)
     if refreshed != content:

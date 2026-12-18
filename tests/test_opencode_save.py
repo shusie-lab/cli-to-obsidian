@@ -201,11 +201,11 @@ class TestOpenCodeSave(unittest.TestCase):
 
     def test_contributor_free_usage_is_estimated_in_usd(self):
         payload = {
-            "session_id": "ses_nemotron_free_cost",
+            "session_id": "ses_deepseek_free_cost",
             "cwd": "/tmp/example",
             "messages": [
                 {"info": {"id": "u1", "role": "user"}, "parts": [{"type": "text", "text": "質問"}]},
-                {"info": {"id": "a1", "role": "assistant", "modelID": "nemotron-3-ultra-free",
+                {"info": {"id": "a1", "role": "assistant", "modelID": "deepseek-v4.1-flash:free",
                           "cost": 0,
                           "tokens": {"input": 1000000, "output": 1000000, "reasoning": 0,
                                      "cache": {"read": 0, "write": 0}}},
@@ -214,12 +214,12 @@ class TestOpenCodeSave(unittest.TestCase):
         }
         path = opencode_save.handle_payload(payload)
         content = path.read_text(encoding="utf-8")
-        self.assertIn("total_cost_usd: 2.7", content)
-        self.assertIn("cost_usd: 2.7", content)
+        self.assertIn("total_cost_usd: 1.5", content)
+        self.assertIn("cost_usd: 1.5", content)
         self.assertIn("Usage: 2,000,000 tok", content)
         self.assertIn(
-            "💰 **Usage (USD換算)**: Total: 2,000,000 tok · $2.7 "
-            "(nemotron-3-ultra-free 2,000,000 tok · $2.7 · Cache: 0.0%)", content
+            "💰 **Usage (USD換算)**: Total: 2,000,000 tok · $1.5 "
+            "(deepseek-v4.1-flash:free 2,000,000 tok · $1.5 · Cache: 0.0%)", content
         )
         self.assertLess(content.index("💰 **Usage (USD換算)**:"), content.index("# 質問"))
 
@@ -231,26 +231,34 @@ class TestOpenCodeSave(unittest.TestCase):
             "output_tokens": 100000,
         }
         self.assertEqual(
-            str(opencode_save._usage_cost("opencode/nemotron-3-ultra-free", usage)),
-            "0.68",
+            str(opencode_save._usage_cost("opencode/deepseek-v4.1-flash", usage)),
+            "0.3906",
         )
         self.assertEqual(
             str(opencode_save._usage_cost("anthropic/claude-opus-5-5", usage)),
             "5.72",
         )
+        self.assertIsNone(opencode_save._usage_cost("google/gemini-helium", usage))
+        self.assertEqual(
+            str(opencode_save._usage_cost("google/gemini-helium", {
+                "input_tokens": 1000000, "cached_input_tokens": 100000,
+                "cache_write_input_tokens": 0, "output_tokens": 100000,
+            })),
+            "2.1075",
+        )
 
     def test_usage_cost_sum_keeps_decimal_precision(self):
         payload = {
-            "session_id": "ses_nemotron_decimal_cost",
+            "session_id": "ses_deepseek_decimal_cost",
             "cwd": "/tmp/example",
             "messages": [
                 {"info": {"id": "u1", "role": "user"}, "parts": [{"type": "text", "text": "質問"}]},
-                {"info": {"id": "a1", "role": "assistant", "modelID": "nemotron-3-ultra-free",
+                {"info": {"id": "a1", "role": "assistant", "modelID": "deepseek-v4.1-flash:free",
                           "cost": 0,
                           "tokens": {"input": 1000000, "output": 0, "reasoning": 0,
                                      "cache": {"read": 0, "write": 0}}},
                  "parts": [{"type": "text", "text": "前半"}]},
-                {"info": {"id": "a2", "role": "assistant", "modelID": "nemotron-3-ultra-free",
+                {"info": {"id": "a2", "role": "assistant", "modelID": "deepseek-v4.1-flash:free",
                           "cost": 0,
                           "tokens": {"input": 0, "output": 1000000, "reasoning": 0,
                                      "cache": {"read": 0, "write": 0}}},
@@ -259,12 +267,12 @@ class TestOpenCodeSave(unittest.TestCase):
         }
         path = opencode_save.handle_payload(payload)
         content = path.read_text(encoding="utf-8")
-        self.assertIn("total_cost_usd: 2.7", content)
-        self.assertIn("cost_usd: 2.7", content)
-        self.assertIn("Usage: 2,000,000 tok · $2.7", content)
+        self.assertIn("total_cost_usd: 1.5", content)
+        self.assertIn("cost_usd: 1.5", content)
+        self.assertIn("Usage: 2,000,000 tok · $1.5", content)
         state = opencode_save.load_state(payload["session_id"])
-        self.assertEqual(state["usage_records"]["a1"]["usage"]["cost_usd"], "0.5")
-        self.assertEqual(state["usage_records"]["a2"]["usage"]["cost_usd"], "2.2")
+        self.assertEqual(state["usage_records"]["a1"]["usage"]["cost_usd"], "0.3")
+        self.assertEqual(state["usage_records"]["a2"]["usage"]["cost_usd"], "1.2")
 
     def test_body_usage_summary_shows_tokens_and_unknown_models(self):
         usage = {
